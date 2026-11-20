@@ -5,9 +5,11 @@ hecha) y **Si falla**. Los números de tarea son estables: se citan desde commit
 Convención: `UP` = carpeta de upstream fijada (`upstream/`, ver `UPSTREAM.md`). Todo comando se ejecuta desde la raíz de este repo.
 
 Prerrequisitos de entorno (se comprueban con `scripts/setup.sh`):
-- Docker con las imágenes `ghcr.io/pspdev/pspdev:latest` (para reproducir el build de PSP) y `ps3dev-latest` (toolchain PS3).
+- Docker con las imágenes `ghcr.io/pspdev/pspdev:latest` (solo para reproducir el build de PSP) y `ps3dev-latest:latest` (todo lo demás).
 - `UP/fs/SLUS_202.46` con md5 `c3d7795d6609aa66d6c39deb45e6cfdd` (NTSC-U v1.01) y `UP/fs/PS2/AFS0?.AFS`. No se versionan.
-- Python 3.10 o superior en el host. gcc x86-64 y make para las pruebas de PC (si el host no los tiene, usar un contenedor `gcc` o `ps3dev-latest`; `setup.sh` avisa).
+- **Todo se compila y prueba dentro de Docker** con `scripts/dk <comando>`, que usa `ps3dev-latest` (ppu-gcc 7.2.0, spu-gcc, gcc x86 13.3, python3, make) y monta el repo en `/src`.
+  Los builds de PS3 son `scripts/dk make ...` y las pruebas de PC son `scripts/dk gcc ...`. En el host solo se usa python3 (3.10 o superior) para `tools/phase0/`.
+  Convención heredada de `NotDC-PS3`: hacer `clean` al cambiar de imagen, porque mezclar `.o` de toolchains distintos enlaza y falla en hardware.
 
 Estimaciones: en días de trabajo efectivo de una persona. Son del primer análisis, no promesas.
 
@@ -91,7 +93,7 @@ Estimaciones: en días de trabajo efectivo de una persona. Son del primer análi
 ### 1.8 Compuerta de viabilidad (4 días) **[go / no-go]**
 - **Objetivo:** medir si 60 fps es posible antes de seguir invirtiendo.
 - **Pasos:**
-  1. Compilar el backend C con `ps3dev-latest` para PPU. Ejecutar el benchmark (`UP/src/bench.c` como base) en PS3 real.
+  1. Compilar el backend C con `scripts/dk make` (ppu-gcc 7.2.0) para PPU. Ejecutar el benchmark (`UP/src/bench.c` como base) en PS3 real.
   2. Medir tiempos por frame de la lógica del juego, VU1 y emulación GS (sin dibujar).
   3. Rellenar `docs/data/gate1.md` con tiempos reales.
 - **Umbrales (hipótesis iniciales):** lógica <8 ms, VU1+GS <6 ms, margen 2 ms sobre 16,6 ms.
@@ -123,7 +125,7 @@ Estimaciones: en días de trabajo efectivo de una persona. Son del primer análi
 ## Fase 3: PS3 con HEN (~4 a 5 semanas)
 
 ### 3.1 Esqueleto de aplicación PS3 (5 días)
-- Proyecto con PSL1GHT (`ps3dev-latest`) usando como modelo `/media/sda1/Games/NotDC-PS3` (Makefile, `sfo.xml`, `ICON0.PNG`, `.pkg`).
+- Proyecto con PSL1GHT (compilado con `scripts/dk make`, imagen `ps3dev-latest`) usando como modelo `/media/sda1/Games/NotDC-PS3` (Makefile, `sfo.xml`, `ICON0.PNG`, `.pkg`).
 - **Aceptación:** `.pkg` instala con HEN y abre una pantalla de prueba con el mando.
 
 ### 3.2 Plataforma PS3 (`plat/ps3/`) (7 días)

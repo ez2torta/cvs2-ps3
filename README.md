@@ -12,6 +12,13 @@ Este repo no contiene el código de PSP ni datos del juego. Hace falta tu propio
 3. `docs/PLAN.md`: plan general, riesgos y compuertas de viabilidad.
 4. `docs/UPSTREAM.md`: cómo enlazar y actualizar el código de PSP.
 
+## Compilar y probar: siempre con Docker
+
+    scripts/dk make -C ps3              # build de PS3 (ppu-gcc 7.2.0, imagen ps3dev-latest)
+    scripts/dk gcc -O2 -o build/t t.c   # prueba x86 en el mismo contenedor
+
+La imagen `ps3dev-latest:latest` es la misma que usa `NotDC-PS3` en esta máquina.
+
 ## Primer comando
 
     scripts/setup.sh /ruta/a/cvs2src      # comprueba el entorno y enlaza upstream/

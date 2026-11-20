@@ -1,0 +1,12 @@
+#!/bin/sh
+# Ejecuta un comando dentro de la imagen ps3dev-latest (ppu-gcc 7.2.0, spu-gcc, gcc x86, python3, make).
+# Es la forma estándar de compilar y probar en esta máquina: PS3 (ppu-gcc) y pruebas de PC (gcc).
+#   scripts/dk make -C ps3            # build de PS3
+#   scripts/dk gcc -O2 -o build/t t.c # prueba x86
+#   scripts/dk python3 tests/difftest.py ...
+# Monta el repo en /src. Si upstream/ es un enlace fuera del repo, también se monta (solo lectura) en la misma ruta.
+cd "$(dirname "$0")/.." || exit 1
+IMG=${DK_IMAGE:-ps3dev-latest:latest}
+EXTRA=
+if [ -L upstream ]; then U=$(readlink -f upstream); EXTRA="-v $U:$U:ro"; fi
+exec docker run --rm $EXTRA -v "$(pwd)":/src -w /src "$IMG" "$@"
