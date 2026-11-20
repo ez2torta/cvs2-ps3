@@ -1,0 +1,8 @@
+upstream
+build/
+baseline/*.S
+fs/
+*.iso
+*.AFS
+*.pyc
+__pycache__/
