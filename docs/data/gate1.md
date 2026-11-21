@@ -1,0 +1,61 @@
+# Compuerta 1.8: benchmark de la PPU en PS3
+
+Fecha: 2026-11-21. Paquete preparado; **medición pendiente de ejecutar en hardware**.
+
+## Qué se mide
+
+El juego real (`SLUS_202.46`) arranca con el backend C y corre su bucle de frames **sin dibujar**
+(`gfx_stub`). `plat_frame` cuenta los frames y, al llegar a 300, para y escribe el resultado.
+
+Esto mide la **lógica del juego + runtime C + stubs HLE** en la PPU. No mide VU1/GS reales
+(no hay emulación de GS todavía): esa parte de la compuerta sigue pendiente de la Fase 2/5.
+
+## Compilar
+
+    scripts/build_ps3_bench.sh
+    # genera:
+    #   build/ps3_bench/bench.elf       (PPU, PSL1GHT)
+    #   build/ps3_bench/EBOOT.BIN       (SELF)
+    #   build/ps3_bench/cvs2_bench.pkg  (instalable con HEN)
+
+El `.pkg` usa `TITLE_ID=CVS2BEN01`, contenido `UP0001-CVS2BEN01_00-...` y el icono por defecto de
+PSL1GHT.
+
+## Ejecutar en la PS3
+
+1. Copia `build/ps3_bench/cvs2_bench.pkg` a un USB.
+2. Instálalo desde el gestor de paquetes de HEN (o copia `EBOOT.BIN` a
+   `/dev_hdd0/game/CVS2BEN01/USRDIR/` si usas un lanzador de homebrew).
+3. Ejecuta **CvS2 PS3 Bench**.
+4. El resultado se imprime por stdout y se escribe en:
+
+       /dev_hdd0/tmp/cvs2_bench.txt
+
+   Línea esperada:
+
+       frames=300 calls=... total_us=... us_frame=... ms_frame=... fault=0
+
+También imprime un micro-benchmark de la capa de memoria:
+
+    [bench] mem: X ns por palabra leida (262144 palabras)
+
+## Umbrales (plan §8)
+
+| Medida | Umbral | Resultado |
+|---|---|---|
+| Lógica del juego por frame | < 8 ms | **pendiente** |
+| VU1 + GS por frame | < 6 ms | no medido (sin emulación GS/VU) |
+| Frame completo | < 16,6 ms con 2 ms de margen | **pendiente** |
+
+Si `ms_frame` supera 8 ms, la compuerta de la Fase 1 falla con C portable y se pasa al backend
+PPC64 (ADR 0002). Si el coste es bajo, se sigue con C y se reserva el margen para VU1/GS/RSX.
+
+## Notas de interpretación
+
+- El bucle corre con HLE fijas (SIF/MC/ADX devuelven valores constantes), así que el trabajo por
+  frame es representativo de la lógica, no de la inicialización completa.
+- `frames=300` incluye los frames de arranque/menús que el juego ejecute antes de estabilizarse;
+  comparar con una segunda ejecución cambiando `bench_goal` si hace falta.
+- La memoria del guest son 64 MB (`GUEST_RAM=0x04000000`) y las páginas de hardware
+  (`0x10000000..`) se mapean a 2 MB aparte (`CVS2_HW_PAGE`).
+- El binario usa `-O2 -mcpu=cell -mhard_float -mno-altivec`, como el resto de homebrew de la PS3.

@@ -170,7 +170,7 @@ def main():
 
     with open(os.path.join(out, 'src', 'runtime.c'), 'w') as fo:
         fo.write('#include "runtime.h"\n\n')
-        fo.write('uint8_t *M;\nint guest_fault;\nuint64_t guest_calls;\nuint64_t plat_max_calls;\n')
+        fo.write('uint8_t *M;\nuint8_t *HW;\nint guest_fault;\nuint64_t guest_calls;\nuint64_t plat_max_calls;\n')
         fo.write('uint64_t r[32], hi, lo, hi1, lo1;\n')
         fo.write('uint32_t fpr[32], facc[2], fcr31;\nint cc;\n')
         fo.write('__attribute__((weak)) void plat_hle_call(const char *n, uint32_t a) '

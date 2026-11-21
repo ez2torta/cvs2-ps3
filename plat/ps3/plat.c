@@ -1,0 +1,128 @@
+/* Plataforma PS3 del benchmark 1.8.
+ *
+ * Sin ficheros, hilos reales ni GS: lo justo para que el bucle de frames del
+ * juego corra y podamos medir la logica de la PPU. Las HLE devuelven valores
+ * fijos, los mismos que el arranque x86 de la tarea 1.7.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <lv2/process.h>
+
+#include "runtime.h"
+#include "plat.h"
+
+extern uint64_t bench_t0, bench_hz;
+extern int bench_goal;
+extern uint64_t plat_frames;
+
+int plat_verbose = 1;
+uint32_t plat_last_fn;
+uint32_t plat_last_pc;
+
+static inline uint64_t tb_read(void)
+{
+    uint64_t t;
+    __asm__ volatile ("mftb %0" : "=r"(t));
+    return t;
+}
+
+static void setret(uint64_t v) { r[2] = v; r[3] = 0; }
+
+void plat_log(const char *fmt, ...) { (void)fmt; }
+void plat_fatal(const char *fmt, ...) { (void)fmt; sysProcessExit(1); }
+void rt_log(const char *fmt, ...) { (void)fmt; }
+void rt_boot(const char *fmt, ...) { (void)fmt; }
+void rt_log_flush(void) {}
+void rt_exit(void) { sysProcessExit(0); }
+
+uint64_t plat_time_us(void)
+{
+    return bench_hz ? tb_read() * 1000000ull / bench_hz : 0;
+}
+void plat_sleep_us(uint64_t us) { (void)us; }
+void *plat_mem_alloc(size_t n) { return malloc(n); }
+void plat_mem_free(void *p) { free(p); }
+size_t plat_mem_available(void) { return 64u << 20; }
+int plat_should_quit(void) { return 0; }
+void plat_request_quit(void) {}
+
+static uint32_t vcount;
+
+void plat_hle_call(const char *name, uint32_t addr)
+{
+    (void)addr;
+    setret(0);
+    if (!strcmp(name, "sceKernelGetThreadId")) { setret(1); return; }
+    if (!strcmp(name, "sceKernelCreateThread")) { setret(0x100); return; }
+    if (!strcmp(name, "sceKernelStartThread") || !strcmp(name, "sceKernelWaitThreadEnd") ||
+        !strcmp(name, "sceKernelDelayThread") || !strcmp(name, "sceKernelSleepThread")) return;
+    if (!strcmp(name, "sceKernelCreateSema") || !strcmp(name, "sceKernelCreateEventFlag")) { setret(1); return; }
+    if (!strcmp(name, "sceKernelAllocPartitionMemory")) { setret(0x200); return; }
+    if (!strcmp(name, "sceKernelGetBlockHeadAddr")) { setret(0x00600000u); return; }
+    if (!strcmp(name, "sceKernelMaxFreeMemSize")) { setret(32u << 20); return; }
+    if (!strcmp(name, "sceKernelTotalFreeMemSize")) { setret(40u << 20); return; }
+    if (!strcmp(name, "sceKernelGetThreadStackFreeSize")) { setret(0x20000); return; }
+    if (!strcmp(name, "sceKernelGetSystemTimeLow")) { setret((uint32_t)plat_time_us()); return; }
+    if (!strcmp(name, "sceKernelGetSystemTimeWide")) { setret(plat_time_us()); return; }
+    if (!strcmp(name, "sceKernelDevkitVersion")) { setret(0x06000010); return; }
+
+    if (!strcmp(name, "sceSifRebootIop") || !strcmp(name, "sceSifSyncIop") ||
+        !strcmp(name, "sceSifLoadModule") || !strcmp(name, "sceSifLoadModuleBuffer") ||
+        !strcmp(name, "sceSifLoadStartModule")) { setret(1); return; }
+    if (!strncmp(name, "sceSif", 6) || !strncmp(name, "sceCd", 5)) return;
+
+    if (!strcmp(name, "ADXT_Create")) { setret(0x00550000u); return; }
+    if (!strcmp(name, "ADXF_GetPtStat") || !strcmp(name, "ADXF_GetStat")) { setret(3); return; }
+    if (!strncmp(name, "ADXT_", 5) || !strncmp(name, "ADXF_", 5)) return;
+
+    if (!strncmp(name, "sceDma", 6) || !strncmp(name, "sceVif", 6) ||
+        !strncmp(name, "sceGif", 6) || !strncmp(name, "sceGs", 5) ||
+        !strncmp(name, "sceGe", 5) || !strncmp(name, "sceMc", 5) ||
+        !strncmp(name, "scePad", 6) || !strncmp(name, "sceCtrl", 7) ||
+        !strncmp(name, "sceAudio", 8) || !strncmp(name, "sceRtc", 6) ||
+        !strncmp(name, "sceIO", 5) || !strncmp(name, "sceIo", 5)) return;
+    if (!strcmp(name, "sceDisplayGetVcount")) { setret(vcount++); return; }
+    if (!strncmp(name, "sceDisplay", 10)) { vcount++; return; }
+    if (!strcmp(name, "sceIoOpen")) { setret((uint32_t)-1); return; }
+    if (!strncmp(name, "fl", 2) || !strcmp(name, "printf") || !strcmp(name, "kputchar")) return;
+    setret(0);
+}
+
+void plat_unimpl(uint32_t addr) { (void)addr; setret(0); }
+void plat_bad_sp(uint32_t a) { (void)a; }
+void plat_check_sp(uint32_t a) { plat_last_fn = a; }
+void plat_sp_note(uint32_t a, uint64_t v) { (void)a; (void)v; }
+void plat_deep(uint32_t a, int d) { (void)a; (void)d; sysProcessExit(2); }
+void plat_leak(uint32_t a, uint64_t b, uint64_t c) { (void)a; (void)b; (void)c; }
+void plat_ret_pc(uint32_t p) { (void)p; }
+void plat_pc(uint32_t p) { (void)p; }
+
+static void report_and_exit(void)
+{
+    uint64_t t1 = tb_read();
+    uint64_t dt = t1 - bench_t0;
+    double total_us = bench_hz ? (double)dt * 1e6 / (double)bench_hz : 0.0;
+    double per_us = plat_frames ? total_us / (double)plat_frames : 0.0;
+    printf("[bench] frames=%llu calls=%llu total_us=%.0f us/frame=%.1f ms/frame=%.3f fault=%d\n",
+           (unsigned long long)plat_frames, (unsigned long long)guest_calls,
+           total_us, per_us, per_us / 1000.0, guest_fault);
+    FILE *f = fopen("/dev_hdd0/tmp/cvs2_bench.txt", "w");
+    if (f) {
+        fprintf(f, "frames=%llu calls=%llu total_us=%.0f us_frame=%.1f ms_frame=%.3f fault=%d\n",
+                (unsigned long long)plat_frames, (unsigned long long)guest_calls,
+                total_us, per_us, per_us / 1000.0, guest_fault);
+        fclose(f);
+    }
+    fflush(stdout);
+    sysProcessExit(0);
+}
+
+void plat_frame(void)
+{
+    plat_frames++;
+    if (plat_frames >= (uint64_t)bench_goal) report_and_exit();
+}
+
+void plat_stop(void) { report_and_exit(); }

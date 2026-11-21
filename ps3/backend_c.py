@@ -63,18 +63,18 @@ def emit_insn(i, out):
         return
     if k == 'MOVE':
         if fn == 37:
-            _wr(out, rd, 's32((uint32_t)%s)' % _rd(i.s))
+            _wr(out, rd, 'gse32((uint32_t)%s)' % _rd(i.s))
         else:
             _wr(out, rd, _rd(i.s))
         return
     if k == 'BIT':
         a, b = '(uint32_t)%s' % _rd(rs), '(uint32_t)%s' % _rd(rt)
         e = {36: '%s & %s', 37: '%s | %s', 38: '%s ^ %s', 39: '~(%s | %s)'}[i.x]
-        _wr(out, rd, 's32(%s)' % (e % (a, b)))
+        _wr(out, rd, 'gse32(%s)' % (e % (a, b)))
         return
     if k == 'BITI':
         e = {12: '(uint32_t)%s & %s', 13: '(uint32_t)%s | %s', 14: '(uint32_t)%s ^ %s'}[i.x]
-        _wr(out, rt, 's32(%s)' % (e % (_rd(rs), _u(i.imm & 0xffff))))
+        _wr(out, rt, 'gse32(%s)' % (e % (_rd(rs), _u(i.imm & 0xffff))))
         return
     if k == 'CMP':
         if i.x == 42:
@@ -193,30 +193,30 @@ def emit_insn(i, out):
     if op == 0:
         if i.fuse:
             v = '(uint32_t)%s' % _rd(rt)
-            e = {'SLL': 's32(%s << %d)' % (v, i.imm),
-                 'SRA': 's32((uint32_t)((int32_t)%s >> %d))' % (v, i.imm),
-                 'SRL': 's32(%s >> %d)' % (v, i.imm)}[i.fuse[0]]
+            e = {'SLL': 'gse32(%s << %d)' % (v, i.imm),
+                 'SRA': 'gse32((uint32_t)((int32_t)%s >> %d))' % (v, i.imm),
+                 'SRL': 'gse32(%s >> %d)' % (v, i.imm)}[i.fuse[0]]
             _wr(out, rd, e)
             return
         if fn in (0, 2, 3):
             v = '(uint32_t)%s' % _rd(rt)
             if fn == 0:
-                e = 's32(%s << %d)' % (v, sa)
+                e = 'gse32(%s << %d)' % (v, sa)
             elif fn == 2:
-                e = 's32(%s >> %d)' % (v, sa)
+                e = 'gse32(%s >> %d)' % (v, sa)
             else:
-                e = 's32((uint32_t)((int32_t)%s >> %d))' % (v, sa)
+                e = 'gse32((uint32_t)((int32_t)%s >> %d))' % (v, sa)
             _wr(out, rd, e)
             return
         if fn in (4, 6, 7):
             v = '(uint32_t)%s' % _rd(rt)
             sh = '((uint32_t)%s & 31)' % _rd(rs)
             if fn == 4:
-                e = 's32(%s << %s)' % (v, sh)
+                e = 'gse32(%s << %s)' % (v, sh)
             elif fn == 6:
-                e = 's32(%s >> %s)' % (v, sh)
+                e = 'gse32(%s >> %s)' % (v, sh)
             else:
-                e = 's32((uint32_t)((int32_t)%s >> %s))' % (v, sh)
+                e = 'gse32((uint32_t)((int32_t)%s >> %s))' % (v, sh)
             _wr(out, rd, e)
             return
         if fn == 13:
@@ -246,38 +246,38 @@ def emit_insn(i, out):
             out.append('divu32(%s, %s);' % (_rd(rs), _rd(rt)))
             return
         if fn in (32, 33):
-            _wr(out, rd, 's32((uint32_t)%s + (uint32_t)%s)' % (_rd(rs), _rd(rt)))
+            _wr(out, rd, 'gse32((uint32_t)%s + (uint32_t)%s)' % (_rd(rs), _rd(rt)))
             return
         if fn in (34, 35):
-            _wr(out, rd, 's32((uint32_t)%s - (uint32_t)%s)' % (_rd(rs), _rd(rt)))
+            _wr(out, rd, 'gse32((uint32_t)%s - (uint32_t)%s)' % (_rd(rs), _rd(rt)))
             return
         if fn in (36, 37, 38, 39):
             # solo llega aqui si decode no lo clasifico como BIT/MOVE
             a, b = '(uint32_t)%s' % _rd(rs), '(uint32_t)%s' % _rd(rt)
             e = {36: '%s & %s', 37: '%s | %s', 38: '%s ^ %s', 39: '~(%s | %s)'}[fn]
-            _wr(out, rd, 's32(%s)' % (e % (a, b)))
+            _wr(out, rd, 'gse32(%s)' % (e % (a, b)))
             return
         if fn in (48, 49, 50, 51, 52, 53, 54):
             return
         raise UnsupportedC('N fn=%d en %08x' % (fn, i.a))
 
     if op == 8 or op == 9:
-        _wr(out, rt, 's32((uint32_t)%s + %s)' % (_rd(rs), _u(imm & 0xffffffff)))
+        _wr(out, rt, 'gse32((uint32_t)%s + %s)' % (_rd(rs), _u(imm & 0xffffffff)))
         return
     if op == 15:
-        _wr(out, rt, 's32(%s)' % _u((imm & 0xffff) << 16))
+        _wr(out, rt, 'gse32(%s)' % _u((imm & 0xffff) << 16))
         return
     if op in (24, 25):
         _wr(out, rt, '%s + %s' % (_rd(rs), _u(imm & MASK64)))
         return
     if op == 32:
-        _wr(out, rt, 's8(rd8(%s))' % _a(i))
+        _wr(out, rt, 'gse8(rd8(%s))' % _a(i))
         return
     if op == 33:
-        _wr(out, rt, 's16(rd16(%s))' % _a(i))
+        _wr(out, rt, 'gse16(rd16(%s))' % _a(i))
         return
     if op == 35:
-        _wr(out, rt, 's32(rd32(%s))' % _a(i))
+        _wr(out, rt, 'gse32(rd32(%s))' % _a(i))
         return
     if op == 36:
         _wr(out, rt, 'rd8(%s)' % _a(i))
@@ -317,7 +317,7 @@ def emit_insn(i, out):
     if op == 17:
         fmt = rs
         if fmt == 0:                     # mfc1
-            _wr(out, rt, 's32(fpr[%d])' % rd)
+            _wr(out, rt, 'gse32(fpr[%d])' % rd)
             return
         if fmt == 2:                     # cfc1
             _wr(out, rt, 'fcr31')

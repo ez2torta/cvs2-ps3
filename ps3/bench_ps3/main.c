@@ -1,0 +1,106 @@
+/* Benchmark de la compuerta 1.8 en PS3 (PPU).
+ *
+ * Arranca el juego real con el backend C, sin dibujar, y mide el coste de la
+ * logica por frame con el timebase de la Cell. El resultado se imprime por
+ * stdout y se escribe en /dev_hdd0/tmp/cvs2_bench.txt.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <lv2/process.h>
+#include <sys/systime.h>
+
+#include "runtime.h"
+#include "plat.h"
+#include "gfx.h"
+
+extern const uint8_t guest_image_start[], guest_image_end[];
+extern uint32_t plat_last_fn;
+
+uint64_t bench_t0, bench_hz;
+int bench_goal = 300;
+uint64_t plat_frames;
+
+static uint8_t guest_ram[GUEST_RAM] __attribute__((aligned(64)));
+static uint8_t hw_page[HW_SIZE] __attribute__((aligned(64)));
+
+static inline uint64_t tb_read(void)
+{
+    uint64_t t;
+    __asm__ volatile ("mftb %0" : "=r"(t));
+    return t;
+}
+
+static void bench_mem(void)
+{
+    volatile uint32_t s = 0;
+    const uint32_t n = 1u << 20;
+    uint64_t t0 = tb_read(), t1;
+    for (uint32_t i = 0; i < n; i += 4) s += rd32(0x00100000u + i);
+    t1 = tb_read();
+    double ns = (double)(t1 - t0) * 1e9 / (double)bench_hz / (double)(n / 4);
+    printf("[bench] mem: %.2f ns por palabra leida (%u palabras) s=%u\n", ns, n / 4, s);
+}
+
+int main(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    M = guest_ram;
+    HW = hw_page;
+    memset(M, 0, GUEST_RAM);
+    memset(HW, 0, HW_SIZE);
+    /* GS CSR real (0x12001000) -> offset 0x1000 de la pagina de hardware */
+    *(uint64_t *)(HW + 0x1000) = 8;
+
+    size_t n = (size_t)(guest_image_end - guest_image_start);
+    memcpy(M + 0x00100000u, guest_image_start, n);
+    printf("[bench] guest %u bytes en %p, hw %p\n", (unsigned)n, (void *)M, (void *)HW);
+
+    bench_hz = sysGetTimebaseFrequency();
+    printf("[bench] timebase %llu Hz, objetivo %d frames\n",
+           (unsigned long long)bench_hz, bench_goal);
+
+    for (int i = 0; i < 32; i++) r[i] = 0;
+    hi = lo = hi1 = lo1 = 0;
+    for (int i = 0; i < 32; i++) fpr[i] = 0;
+    facc[0] = facc[1] = fcr31 = 0;
+    cc = 0;
+
+    r[28] = 0x003f7c70u;          /* $gp del guest */
+    r[29] = 0x03f00000u;          /* pila dentro de los 64 MB */
+    const char *arg0 = "cdrom0:\\SLUS_202.46;1";
+    uint32_t as = 0x03e00000u, ap = 0x03e01000u;
+    strcpy((char *)M + as, arg0);
+    *(uint32_t *)(M + ap) = as;
+    *(uint32_t *)(M + ap + 4) = 0;
+    r[4] = 1;
+    r[5] = ap;
+    r[31] = 0xdeadbeef;
+
+    gfx_stub_init(640, 448, "CvS2 PS3 bench");
+    bench_mem();
+
+    bench_t0 = tb_read();
+    guest_call(0x001450e0u);      /* ps2_main */
+    printf("[bench] main devolvio: frames=%llu calls=%llu fault=%d\n",
+           (unsigned long long)plat_frames, (unsigned long long)guest_calls, guest_fault);
+    sysProcessExit(0);
+    return 0;
+}
+
+int gfx_stub_init(int w, int h, const char *title)
+{
+    printf("[gfx] stub %dx%d %s\n", w, h, title ? title : "");
+    return 1;
+}
+void gfx_shutdown(void) {}
+void gfx_begin_frame(void) {}
+void gfx_end_frame(void) {}
+void gfx_set_state(const gfx_state *s) { (void)s; }
+void gfx_set_texture(const gfx_texture *t) { (void)t; }
+void gfx_draw_tris(const gfx_vertex *v, int n) { (void)v; (void)n; }
+void gfx_clear(uint32_t rgba, float depth) { (void)rgba; (void)depth; }
+void gfx_flip(void) {}
+int gfx_should_quit(void) { return 0; }
+int gfx_init(int w, int h, const char *t) { return gfx_stub_init(w, h, t); }

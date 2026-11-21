@@ -145,9 +145,9 @@ static inline void wr64(uint32_t a, uint64_t v)
 }
 
 /* extensiones de la maquina: los resultados de 32 bits se extienden a 64 */
-static inline uint64_t s32(uint32_t v) { return (uint64_t)(int64_t)(int32_t)v; }
-static inline uint64_t s16(uint32_t v) { return (uint64_t)(int64_t)(int16_t)(v & 0xffffu); }
-static inline uint64_t s8(uint32_t v)  { return (uint64_t)(int64_t)(int8_t)(v & 0xffu); }
+static inline uint64_t gse32(uint32_t v) { return (uint64_t)(int64_t)(int32_t)v; }
+static inline uint64_t gse16(uint32_t v) { return (uint64_t)(int64_t)(int16_t)(v & 0xffffu); }
+static inline uint64_t gse8(uint32_t v)  { return (uint64_t)(int64_t)(int8_t)(v & 0xffu); }
 
 /* LWL/LWR/SWL/SWR con la semantica del R5900 (PCSX2) */
 static inline void lwl(uint64_t *p, uint32_t a)
@@ -155,7 +155,7 @@ static inline void lwl(uint64_t *p, uint32_t a)
     uint32_t k = a & 3u, v = (uint32_t)*p, mem = rd32(a & ~3u);
     static const uint32_t mask[4] = { 0x00ffffffu, 0x0000ffffu, 0x000000ffu, 0u };
     static const unsigned sh[4] = { 24, 16, 8, 0 };
-    *p = s32((v & mask[k]) | (mem << sh[k]));
+    *p = gse32((v & mask[k]) | (mem << sh[k]));
 }
 
 static inline void lwr(uint64_t *p, uint32_t a)
@@ -163,7 +163,7 @@ static inline void lwr(uint64_t *p, uint32_t a)
     uint32_t k = a & 3u, mem = rd32(a & ~3u);
     static const uint32_t mask[4] = { 0u, 0xff000000u, 0xffff0000u, 0xffffff00u };
     uint32_t v = ((uint32_t)*p & mask[k]) | (mem >> (k * 8u));
-    if (k == 0) *p = s32(v);
+    if (k == 0) *p = gse32(v);
     else *p = (*p & 0xffffffff00000000ULL) | v;
 }
 
@@ -188,58 +188,58 @@ static inline void mult32(uint32_t a, uint32_t b)
     int64_t p = (int64_t)(int32_t)a * (int64_t)(int32_t)b;
     /* hi/lo son globales del runner; LO/HI se extienden con signo */
     extern uint64_t hi, lo;
-    lo = s32((uint32_t)p);
-    hi = s32((uint32_t)(p >> 32));
+    lo = gse32((uint32_t)p);
+    hi = gse32((uint32_t)(p >> 32));
 }
 
 static inline void multu32(uint32_t a, uint32_t b)
 {
     uint64_t p = (uint64_t)a * (uint64_t)b;
     extern uint64_t hi, lo;
-    lo = s32((uint32_t)p);
-    hi = s32((uint32_t)(p >> 32));
+    lo = gse32((uint32_t)p);
+    hi = gse32((uint32_t)(p >> 32));
 }
 
 static inline void div32(uint32_t a, uint32_t b)
 {
     extern uint64_t hi, lo;
     int32_t x = (int32_t)a, y = (int32_t)b;
-    if (y == 0) { lo = (x >= 0) ? 0xffffffffffffffffULL : 0; hi = s32(a); return; }
-    lo = s32((uint32_t)(x / y));
-    hi = s32((uint32_t)(x % y));
+    if (y == 0) { lo = (x >= 0) ? 0xffffffffffffffffULL : 0; hi = gse32(a); return; }
+    lo = gse32((uint32_t)(x / y));
+    hi = gse32((uint32_t)(x % y));
 }
 
 static inline void divu32(uint32_t a, uint32_t b)
 {
     extern uint64_t hi, lo;
-    if (b == 0) { lo = 0xffffffffffffffffULL; hi = s32(a); return; }
-    lo = s32(a / b);
-    hi = s32(a % b);
+    if (b == 0) { lo = 0xffffffffffffffffULL; hi = gse32(a); return; }
+    lo = gse32(a / b);
+    hi = gse32(a % b);
 }
 
 static inline void mult1_32(uint32_t a, uint32_t b)
 {
     int64_t p = (int64_t)(int32_t)a * (int64_t)(int32_t)b;
     extern uint64_t hi1, lo1;
-    lo1 = s32((uint32_t)p);
-    hi1 = s32((uint32_t)(p >> 32));
+    lo1 = gse32((uint32_t)p);
+    hi1 = gse32((uint32_t)(p >> 32));
 }
 
 static inline void div1_32(uint32_t a, uint32_t b)
 {
     extern uint64_t hi1, lo1;
     int32_t x = (int32_t)a, y = (int32_t)b;
-    if (y == 0) { lo1 = (x >= 0) ? 0xffffffffffffffffULL : 0; hi1 = s32(a); return; }
-    lo1 = s32((uint32_t)(x / y));
-    hi1 = s32((uint32_t)(x % y));
+    if (y == 0) { lo1 = (x >= 0) ? 0xffffffffffffffffULL : 0; hi1 = gse32(a); return; }
+    lo1 = gse32((uint32_t)(x / y));
+    hi1 = gse32((uint32_t)(x % y));
 }
 
 static inline void divu1_32(uint32_t a, uint32_t b)
 {
     extern uint64_t hi1, lo1;
-    if (b == 0) { lo1 = 0xffffffffffffffffULL; hi1 = s32(a); return; }
-    lo1 = s32(a / b);
-    hi1 = s32(a % b);
+    if (b == 0) { lo1 = 0xffffffffffffffffULL; hi1 = gse32(a); return; }
+    lo1 = gse32(a / b);
+    hi1 = gse32(a % b);
 }
 
 #endif

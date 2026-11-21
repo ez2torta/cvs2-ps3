@@ -34,6 +34,7 @@ La imagen `ps3dev-latest:latest` es la misma que usa `NotDC-PS3` en esta máquin
     python3 tests/difftest.py --limit 100 --states 1000   # 1.5: interprete vs C
     scripts/build_emit_c.sh               # 1.6: emite todo a C y compila/enlaza en x86
     scripts/build_pc.sh                   # 1.7: carga el ELF y arranca el guest en x86
+    scripts/build_ps3_bench.sh            # 1.8: benchmark de la PPU + .pkg para PS3
 
 ## Estructura
 
@@ -48,6 +49,8 @@ La imagen `ps3dev-latest:latest` es la misma que usa `NotDC-PS3` en esta máquin
     ps3/emit_c.py    emision completa a C y compilacion x86 (tarea 1.6)
     ps3/emit/        runtime.h del programa C completo
     plat/pc/         cargador ELF, HLE generico y plataforma x86 (1.7)
+    plat/ps3/        plataforma PS3 del benchmark (1.8)
+    ps3/bench_ps3/   benchmark PPU y empaquetado .pkg (1.8)
     include/         plat.h y gfx.h
     ps3/bench/       micro-benchmark de orden de bytes para la PPU
     tests/ref/       interprete R5900 de referencia y runtime C del difftest
