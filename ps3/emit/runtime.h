@@ -14,6 +14,10 @@
 #include <string.h>
 #include <math.h>
 
+#if defined(__PPU__) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+#define CVS2_GUEST_BSWAP 1
+#endif
+
 #ifndef GUEST_SIZE
 #define GUEST_SIZE 0x12100000u         /* cubre RAM + paginas de hardware 0x1200xxxx */
 #endif
@@ -69,15 +73,27 @@ static inline uint8_t rd8(uint32_t a)
 }
 static inline uint16_t rd16(uint32_t a)
 {
-    uint16_t v; memcpy(&v, mem_ptr(a, 2), 2); return v;
+    uint16_t v; memcpy(&v, mem_ptr(a, 2), 2);
+#ifdef CVS2_GUEST_BSWAP
+    v = (uint16_t)((v >> 8) | (v << 8));
+#endif
+    return v;
 }
 static inline uint32_t rd32(uint32_t a)
 {
-    uint32_t v; memcpy(&v, mem_ptr(a, 4), 4); return v;
+    uint32_t v; memcpy(&v, mem_ptr(a, 4), 4);
+#ifdef CVS2_GUEST_BSWAP
+    v = __builtin_bswap32(v);
+#endif
+    return v;
 }
 static inline uint64_t rd64(uint32_t a)
 {
-    uint64_t v; memcpy(&v, mem_ptr(a, 8), 8); return v;
+    uint64_t v; memcpy(&v, mem_ptr(a, 8), 8);
+#ifdef CVS2_GUEST_BSWAP
+    v = __builtin_bswap64(v);
+#endif
+    return v;
 }
 static inline void wr8(uint32_t a, uint32_t v)
 {
@@ -85,14 +101,24 @@ static inline void wr8(uint32_t a, uint32_t v)
 }
 static inline void wr16(uint32_t a, uint32_t v)
 {
-    v &= 0xffffu; memcpy(mem_ptr(a, 2), &v, 2);
+    v &= 0xffffu;
+#ifdef CVS2_GUEST_BSWAP
+    v = (uint16_t)((v >> 8) | (v << 8));
+#endif
+    memcpy(mem_ptr(a, 2), &v, 2);
 }
 static inline void wr32(uint32_t a, uint32_t v)
 {
+#ifdef CVS2_GUEST_BSWAP
+    v = __builtin_bswap32(v);
+#endif
     memcpy(mem_ptr(a, 4), &v, 4);
 }
 static inline void wr64(uint32_t a, uint64_t v)
 {
+#ifdef CVS2_GUEST_BSWAP
+    v = __builtin_bswap64(v);
+#endif
     memcpy(mem_ptr(a, 8), &v, 8);
 }
 

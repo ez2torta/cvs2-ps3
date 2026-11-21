@@ -113,8 +113,8 @@ int main(int argc, char **argv)
     memcpy(M + base, data, size);
     /* paginas de hardware del EE/GS: sin emulacion, se dejan en estado idle */
     memset(M + 0x04180000, 0, 0x30000);
-    *(uint64_t *)(M + 0x041a1000) = 8;      /* pagina falsa PSP del GS */
-    *(uint64_t *)(M + 0x12001000) = 8;      /* GS CSR real del EE: bit 3 = idle */
+    wr64(0x041a1000u, 8);                   /* pagina falsa PSP del GS */
+    wr64(0x12001000u, 8);                   /* GS CSR real del EE: bit 3 = idle */
 
     if (!gfx_stub_init(640, 448, "CvS2 x86")) return 1;
 
@@ -129,8 +129,8 @@ int main(int argc, char **argv)
     const char *arg0 = "cdrom0:\\SLUS_202.46;1";
     uint32_t as = 0x09e00000u, ap = 0x09e01000u;
     strcpy((char *)M + as, arg0);
-    *(uint32_t *)(M + ap) = as;
-    *(uint32_t *)(M + ap + 4) = 0;
+    wr32(ap, as);
+    wr32(ap + 4, 0);
     r[4] = 1;
     r[5] = ap;
     r[31] = 0xdeadbeef;

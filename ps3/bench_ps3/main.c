@@ -46,15 +46,19 @@ static void bench_mem(void)
 int main(int argc, char **argv)
 {
     (void)argc; (void)argv;
+    plat_status("main-enter");
     M = guest_ram;
     HW = hw_page;
+    plat_status("mem-set");
     memset(M, 0, GUEST_RAM);
     memset(HW, 0, HW_SIZE);
     /* GS CSR real (0x12001000) -> offset 0x1000 de la pagina de hardware */
-    *(uint64_t *)(HW + 0x1000) = 8;
+    wr64(0x12001000u, 8);
+    plat_status("hw-seeded");
 
     size_t n = (size_t)(guest_image_end - guest_image_start);
     memcpy(M + 0x00100000u, guest_image_start, n);
+    plat_status("guest-loaded");
     printf("[bench] guest %u bytes en %p, hw %p\n", (unsigned)n, (void *)M, (void *)HW);
 
     bench_hz = sysGetTimebaseFrequency();
@@ -72,14 +76,16 @@ int main(int argc, char **argv)
     const char *arg0 = "cdrom0:\\SLUS_202.46;1";
     uint32_t as = 0x03e00000u, ap = 0x03e01000u;
     strcpy((char *)M + as, arg0);
-    *(uint32_t *)(M + ap) = as;
-    *(uint32_t *)(M + ap + 4) = 0;
+    wr32(ap, as);
+    wr32(ap + 4, 0);
     r[4] = 1;
     r[5] = ap;
     r[31] = 0xdeadbeef;
 
     gfx_stub_init(640, 448, "CvS2 PS3 bench");
+    plat_status("gfx");
     bench_mem();
+    plat_status("mem-bench");
 
     plat_status("started");
     bench_t0 = tb_read();

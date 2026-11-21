@@ -23,6 +23,27 @@ Esto mide la **lógica del juego + runtime C + stubs HLE** en la PPU. No mide VU
 El `.pkg` usa `TITLE_ID=CVS2BEN01`, contenido `UP0001-CVS2BEN01_00-...` y el icono por defecto de
 PSL1GHT.
 
+## Diagnóstico si la pantalla sigue negra
+
+La pantalla negra es normal (no hay gfx). Para saber si el proceso arranca, la v3 escribe
+breadcrumbs con llamadas `sysLv2FsOpen` (sin depender de `fopen`) en:
+
+    /dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.txt
+    /dev_hdd0/tmp/cvs2_bench.txt
+    /dev_hdd0/cvs2_bench.txt
+    /dev_usb000/cvs2_bench.txt
+
+Orden esperado: `main-enter`, `mem-set`, `hw-seeded`, `guest-loaded`, `gfx`, `mem-bench`,
+`started`, luego `running frames=...` cada 30 frames y el resultado final.
+
+Si no aparece **ni `main-enter`**, el `.pkg` no está arrancando (o el BSS de 69 MB no se puede
+cargar). En ese caso instala `build/ps3_bench/cvs2_probe.pkg` (TITLE_ID `CVS2PRO01`), una sonda
+mínima que solo escribe `probe-ok` en los mismos sitios. Si la sonda tampoco escribe, el problema
+es del lanzador/.pkg de HEN, no del port.
+
+**Importante:** la PS3 es big-endian; a partir de la v3 `runtime.h` hace el cambio de bytes de
+los accesos al guest (`CVS2_GUEST_BSWAP`). La v1/v2 leían las palabras invertidas y podían colgarse.
+
 ## Ejecutar en la PS3
 
 1. Copia `build/ps3_bench/cvs2_bench.pkg` a un USB.

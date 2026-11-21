@@ -29,7 +29,7 @@ OBJ := $(patsubst $(ROOT)/%.c,$(ROOT)/build/ps3_bench/obj/%.o,$(SRC)) \
        $(ROOT)/build/ps3_bench/guest.o
 ELF := $(ROOT)/build/ps3_bench/bench.elf
 
-.PHONY: all self pkg clean
+.PHONY: all self pkg probe clean
 all: $(ELF)
 
 $(ROOT)/build/ps3_bench/obj/%.o: $(ROOT)/%.c
@@ -61,6 +61,24 @@ pkg: $(ELF)
 	@cp $(PS3DEV)/bin/ICON0.PNG $(ROOT)/build/ps3_bench/pkg/ICON0.PNG
 	$(PKG) --contentid $(CONTENT_ID) $(ROOT)/build/ps3_bench/pkg/ $(ROOT)/build/ps3_bench/cvs2_bench.pkg
 	@ls -lh $(ROOT)/build/ps3_bench/cvs2_bench.pkg
+
+PROBE_ELF := $(ROOT)/build/ps3_bench/probe.elf
+probe: $(PROBE_ELF)
+
+$(PROBE_ELF): $(ROOT)/ps3/bench_ps3/probe.c
+	@mkdir -p $(ROOT)/build/ps3_bench
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) -lsysmodule -lsysutil -lrt -lm
+
+probe-pkg: $(PROBE_ELF)
+	$(SPRXLINK) $(PROBE_ELF)
+	@rm -rf $(ROOT)/build/ps3_bench/probe_pkg
+	@mkdir -p $(ROOT)/build/ps3_bench/probe_pkg/USRDIR
+	$(MAKE_SELF_NPDRM) $(PROBE_ELF) $(ROOT)/build/ps3_bench/probe_pkg/USRDIR/EBOOT.BIN UP0001-CVS2PRO01_00-0000000000000000
+	$(FSELF) $(PROBE_ELF) $(ROOT)/build/ps3_bench/probe_pkg/USRDIR/RELOAD.SELF
+	$(SFO) --title "CvS2 Probe" --appid "CVS2PRO01" -f $(PS3DEV)/bin/sfo.xml $(ROOT)/build/ps3_bench/probe_pkg/PARAM.SFO
+	@cp $(PS3DEV)/bin/ICON0.PNG $(ROOT)/build/ps3_bench/probe_pkg/ICON0.PNG
+	$(PKG) --contentid UP0001-CVS2PRO01_00-0000000000000000 $(ROOT)/build/ps3_bench/probe_pkg/ $(ROOT)/build/ps3_bench/cvs2_probe.pkg
+	@ls -lh $(ROOT)/build/ps3_bench/cvs2_probe.pkg
 
 clean:
 	rm -rf $(ROOT)/build/ps3_bench

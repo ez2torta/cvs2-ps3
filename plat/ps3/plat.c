@@ -9,6 +9,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <lv2/process.h>
+#include <lv2/sysfs.h>
+#include <sys/file.h>
 
 #include "runtime.h"
 #include "plat.h"
@@ -32,11 +34,22 @@ static void setret(uint64_t v) { r[2] = v; r[3] = 0; }
 
 void plat_status(const char *msg)
 {
-    const char *paths[2] = { "/dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.txt",
-                             "/dev_hdd0/tmp/cvs2_bench.txt" };
-    for (int i = 0; i < 2; i++) {
-        FILE *f = fopen(paths[i], "w");
-        if (f) { fputs(msg, f); fputc('\n', f); fclose(f); }
+    char b[512];
+    int n = snprintf(b, sizeof b, "%s\n", msg);
+    static int tried_mkdir;
+    if (!tried_mkdir) { sysLv2FsMkdir("/dev_hdd0/tmp", 0777); tried_mkdir = 1; }
+    const char *paths[4] = { "/dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.txt",
+                             "/dev_hdd0/tmp/cvs2_bench.txt",
+                             "/dev_hdd0/cvs2_bench.txt",
+                             "/dev_usb000/cvs2_bench.txt" };
+    for (int i = 0; i < 4; i++) {
+        s32 fd = -1;
+        if (sysLv2FsOpen(paths[i], SYS_O_WRONLY | SYS_O_CREAT | SYS_O_TRUNC,
+                         &fd, 0666, NULL, 0) == 0 && fd >= 0) {
+            u64 w = 0;
+            sysLv2FsWrite(fd, b, (u64)n, &w);
+            sysLv2FsClose(fd);
+        }
     }
     printf("[status] %s\n", msg);
     fflush(stdout);

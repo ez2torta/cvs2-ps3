@@ -97,7 +97,7 @@ def main():
             wrappers.append('void %s(void) { plat_unimpl(0x%08x); }' % (name, f.a))
             continue
         if f.name == 'flPS2DmaWait':
-            code = ('void %s(void) { M[0x45ed84] = 0; M[0x45edb4] = 0; r[2] = 1; }\n' % name)
+            code = ('void %s(void) { wr32(0x45ed84u, 0); wr32(0x45edb4u, 0); r[2] = 1; }\n' % name)
             emitted.append((f, code))
             stats['emitted'] += 1
             stats['lines'] += code.count('\n')
