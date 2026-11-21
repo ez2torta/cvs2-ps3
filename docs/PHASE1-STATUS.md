@@ -14,7 +14,7 @@ Upstream: cvs2src r16 (`2939829`), fijado en `upstream/`. Baseline de PSP en `ba
 | 1.4 Decision del backend | **hecho** | `docs/adr/0002-backend.md`: PPC64 produccion, C validacion |
 | 1.5 Backend C de validacion | **en curso** | `ps3/backend_c.py` (+ `tests/ref/c_runtime.h`, `tests/difftest.py`): subconjunto entero, 100 funciones x 1000 estados, 0 fallos |
 | 1.6 Emision completa en C y x86 | **hecho** | `ps3/emit_c.py`: 13 105 funciones, 1 831 513 lineas, 100 archivos; compila y enlaza en 63 s (`docs/data/emit_c.md`) |
-| 1.7 Capa `plat_*` y runtime en PC | pendiente | Bloqueada ya solo por el runtime/HLE, no por la emision |
+| 1.7 Capa `plat_*` y runtime en PC | **en curso: arranque funcionando** | `include/plat.h`, `include/gfx.h`, `plat/pc/`; `scripts/build_pc.sh`; 2 M llamadas, 57 HLE, salida limpia (`docs/data/pc_boot.md`) |
 | 1.8 Compuerta de viabilidad | pendiente | Requiere PS3 real o RPCS3 |
 
 ## Numeros medidos
@@ -36,15 +36,15 @@ Upstream: cvs2src r16 (`2939829`), fijado en `upstream/`. Baseline de PSP en `ba
 
 ## Gaps conocidos (lo que falta para 1.7)
 
-1. **ABI de HLE**: `guest_call` llega al envoltorio `fn_<addr>`, pero este llama a `hle_<nombre>()`
-   sin pasar argumentos. Hay que generar envoltorios tipados que lean `r[4..7]`, la pila y `fpr`,
-   y devuelvan `r[2]/r[3]/fpr[0]`.
-2. **Arranque**: `main()` del binario de 1.6 está vacío. Falta cargar `SLUS_202.46` y los AFS en
-   la memoria del guest, fijar `$sp/$gp`, llamar a la entrada y sustituir los 100 `sce*`.
-3. **Fallthrough entre funciones**: si una función no termina en `JR`, la emisión actual retorna
-   en `f.end`. Hay que agrupar esas funciones o replicar el `gameorder` de PSP.
-4. **JAL a etiqueta local**: se emite como salto, sin pila de retorno. Hay que contarlo y, si
-   aparece, modelarlo.
+1. **ABI de HLE**: `plat_hle_call` ya arranca el guest y lee `r[4..7]`, pero devuelve valores fijos
+   para casi todo. Hay que generar envoltorios tipados y sustituirlos por las implementaciones de
+   `src/*.c` (empezando por SIF, MC y ADX).
+2. **Arranque**: `main()` ya carga el ELF, fija `$sp/$gp`, llama a `ps2_main` y ejecuta millones de
+   llamadas (`docs/data/pc_boot.md`). Falta comparar el log con PSP y compilar `gs.c` para dibujar.
+3. **Fallthrough entre funciones**: resuelto en 1.7 llamando a la funcion siguiente en `f.end`
+   (1 317 funciones). Queda validar el orden con `gameorder.txt`.
+4. **JAL a etiqueta local**: 7 casos en todo el binario; se emiten como salto y no se modela el
+   retorno a `pc+8`. Hay que decidir si aparecen en ejecucion real.
 5. **Difftest**: las funciones con bucles o llamadas se emiten pero no se difftestean todavía.
    Las 129 descartadas por `BADMEM` se reducen ampliando el bloque o los registros aleatorios.
 6. **FPU del interprete**: el backend C ya emite FPU, pero `tests/ref/r5900_ref.py` aún no la
@@ -52,6 +52,5 @@ Upstream: cvs2src r16 (`2939829`), fijado en `upstream/`. Baseline de PSP en `ba
 
 ## Siguiente paso concreto
 
-Tarea 1.7: `include/plat.h` + `include/gfx.h`, cargador del ELF/AFS, `main()` que llama a la
-entrada del guest, HLE con ABI real y `plat_*` en x86. El objetivo es llegar al mismo `rt_boot`
-que el build de PSP, con `gfx_stub` (sin dibujar).
+Cerrar 1.7: comparar la traza de `docs/data/pc_boot.md` con el `rt_boot` de PSP/PPSSPP, sustituir
+los atajos de SIF/MC/ADX por HLE reales y compilar `gs.c` sobre `gfx_stub`. Despues, 1.8 en PS3.

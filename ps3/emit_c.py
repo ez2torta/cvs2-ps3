@@ -76,9 +76,9 @@ def main():
                     os.path.join(out, 'include', 'runtime.h'))
 
     funcs = sorted(r.funcs, key=lambda f: f.a)
+    addrset = set(g.a for g in funcs)
     protos = []
     wrappers = []
-    hle_extern = set()
     emitted = []               # (f, code)
     stubs = []                 # (f, reason)
     stats = {'total': len(funcs), 'hle': 0, 'bad': 0, 'emitted': 0,
@@ -90,15 +90,22 @@ def main():
         if f.hle:
             stats['hle'] += 1
             nm = f.cname or ('anon_%x' % f.a)
-            hle_extern.add(nm)
-            wrappers.append('void %s(void) { hle_%s(); }' % (name, nm))
+            wrappers.append('void %s(void) { plat_hle_call("%s", 0x%08x); }' % (name, nm, f.a))
             continue
         if f.bad:
             stats['bad'] += 1
-            wrappers.append('void %s(void) { rt_unimpl(0x%08x); }' % (name, f.a))
+            wrappers.append('void %s(void) { plat_unimpl(0x%08x); }' % (name, f.a))
             continue
+        if f.name == 'flPS2DmaWait':
+            code = ('void %s(void) { M[0x45ed84] = 0; M[0x45edb4] = 0; r[2] = 1; }\n' % name)
+            emitted.append((f, code))
+            stats['emitted'] += 1
+            stats['lines'] += code.count('\n')
+            stats['bytes'] += len(code)
+            continue
+        nxt = f.end if f.end in addrset else 0
         try:
-            code = backend_c.emit_function(f, name=name, static=False)
+            code = backend_c.emit_function(f, name=name, static=False, fallthrough=nxt)
             emitted.append((f, code))
             stats['emitted'] += 1
             stats['lines'] += code.count('\n')
@@ -106,7 +113,7 @@ def main():
         except backend_c.UnsupportedC as ex:
             stats['stub_backend'] += 1
             stubs.append((f.a, f.name, str(ex)))
-            wrappers.append('void %s(void) { rt_unimpl(0x%08x); }' % (name, f.a))
+            wrappers.append('void %s(void) { plat_unimpl(0x%08x); }' % (name, f.a))
 
     # prototipos
     with open(os.path.join(out, 'include', 'funcs.h'), 'w') as fo:
@@ -114,8 +121,6 @@ def main():
         fo.write('#include "runtime.h"\n')
         for p in protos:
             fo.write(p + '\n')
-        for nm in sorted(hle_extern):
-            fo.write('extern void hle_%s(void);\n' % nm)
         fo.write('#endif\n')
 
     # cuerpos, repartidos en ~files archivos contiguos
@@ -134,12 +139,6 @@ def main():
         for line in wrappers:
             fo.write(line + '\n')
 
-    with open(os.path.join(out, 'src', 'hle_stubs.c'), 'w') as fo:
-        fo.write('/* stubs de enlace para medir el tamano del binario (tarea 1.7\n'
-                 ' * sustituye esto por las implementaciones de src/*.c) */\n')
-        for nm in sorted(hle_extern):
-            fo.write('void hle_%s(void) {}\n' % nm)
-
     with open(os.path.join(out, 'src', 'dispatch.c'), 'w') as fo:
         fo.write('#include "runtime.h"\n#include "funcs.h"\n\n')
         fo.write('struct ent { uint32_t a; void (*fn)(void); };\n')
@@ -148,25 +147,48 @@ def main():
             fo.write('  { 0x%08x, fn_%08x },\n' % (f.a, f.a))
         fo.write('};\n\n')
         fo.write('void guest_call(uint32_t a)\n{\n')
+        fo.write('  static int depth;\n')
+        fo.write('  guest_calls++;\n')
+        fo.write('  if (plat_max_calls && guest_calls > plat_max_calls) plat_stop();\n')
+        fo.write('  depth++;\n')
+        fo.write('  if (depth > 3000) plat_deep(a, depth);\n')
         fo.write('  int lo = 0, hi = (int)(sizeof(tab)/sizeof(tab[0])) - 1;\n')
         fo.write('  while (lo <= hi) {\n')
         fo.write('    int m = (lo + hi) / 2;\n')
-        fo.write('    if (tab[m].a == a) { tab[m].fn(); return; }\n')
+        fo.write('    if (tab[m].a == a) {\n')
+        fo.write('      if (r[29] < 0x08000000ull || r[29] > 0x0a000000ull) plat_bad_sp(a);\n')
+        fo.write('      { uint64_t sp0 = r[29]; tab[m].fn();\n')
+        fo.write('        if (r[29] != sp0) plat_leak(a, sp0, r[29]); }\n')
+        fo.write('      depth--;\n')
+        fo.write('      if (r[29] < 0x08000000ull || r[29] > 0x0a000000ull) plat_bad_sp(a);\n')
+        fo.write('      return; }\n')
         fo.write('    if (tab[m].a < a) lo = m + 1; else hi = m - 1;\n')
         fo.write('  }\n')
+        fo.write('  depth--;\n')
         fo.write('  rt_unimpl(a);\n')
         fo.write('}\n')
 
     with open(os.path.join(out, 'src', 'runtime.c'), 'w') as fo:
         fo.write('#include "runtime.h"\n\n')
-        fo.write('uint8_t *M;\nint guest_fault;\n')
+        fo.write('uint8_t *M;\nint guest_fault;\nuint64_t guest_calls;\nuint64_t plat_max_calls;\n')
         fo.write('uint64_t r[32], hi, lo, hi1, lo1;\n')
         fo.write('uint32_t fpr[32], facc[2], fcr31;\nint cc;\n')
-        fo.write('void rt_unimpl(uint32_t a) { (void)a; guest_fault = 1; }\n')
+        fo.write('__attribute__((weak)) void plat_hle_call(const char *n, uint32_t a) '
+                 '{ (void)n; (void)a; r[2] = 0; }\n')
+        fo.write('__attribute__((weak)) void plat_unimpl(uint32_t a) { (void)a; guest_fault = 1; }\n')
+        fo.write('__attribute__((weak)) void plat_bad_sp(uint32_t a) { (void)a; }\n')
+        fo.write('__attribute__((weak)) void plat_check_sp(uint32_t a) { (void)a; }\n')
+        fo.write('__attribute__((weak)) void plat_sp_note(uint32_t a, uint64_t v) { (void)a; (void)v; }\n')
+        fo.write('__attribute__((weak)) void plat_deep(uint32_t a, int d) { (void)a; (void)d; }\n')
+        fo.write('__attribute__((weak)) void plat_leak(uint32_t a, uint64_t b, uint64_t c) { (void)a; (void)b; (void)c; }\n')
+        fo.write('__attribute__((weak)) void plat_ret_pc(uint32_t p) { (void)p; }\n')
+        fo.write('__attribute__((weak)) void plat_pc(uint32_t p) { (void)p; }\n')
+        fo.write('__attribute__((weak)) void plat_stop(void) { }\n')
+        fo.write('void rt_unimpl(uint32_t a) { plat_unimpl(a); }\n')
 
     with open(os.path.join(out, 'src', 'main.c'), 'w') as fo:
         fo.write('/* solo para enlazar y medir el tamano del binario */\n')
-        fo.write('int main(void) { return 0; }\n')
+        fo.write('__attribute__((weak)) int main(void) { return 0; }\n')
 
     with open(os.path.join(out, 'Makefile'), 'w') as fo:
         fo.write(MAKEFILE)

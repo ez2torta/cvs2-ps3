@@ -24,7 +24,8 @@ Estimaciones: en días de trabajo efectivo de una persona. Son del primer análi
 | 1.4 | hecho | `docs/adr/0002-backend.md` |
 | 1.5 | en curso: subconjunto entero | `ps3/backend_c.py`, `tests/difftest.py` (100x1000, 0 fallos) |
 | 1.6 | hecho | `ps3/emit_c.py` + `docs/data/emit_c.md` (13 105 funciones, 0 fallos, 63 s) |
-| 1.7 a 1.8 | pendiente | ver `docs/PHASE1-STATUS.md` |
+| 1.7 | en curso: arranque x86 | `plat/pc/`, `scripts/build_pc.sh`, `docs/data/pc_boot.md` |
+| 1.8 | pendiente (hardware) | ver `docs/PHASE1-STATUS.md` |
 
 ---
 

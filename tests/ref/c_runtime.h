@@ -13,6 +13,14 @@
 
 #ifndef MEMSZ
 #define MEMSZ 0x200000u
+/* hooks de depuracion del backend: en el difftest son no-ops */
+static inline void plat_check_sp(uint32_t a) { (void)a; }
+static inline void plat_ret_pc(uint32_t a) { (void)a; }
+static inline void plat_pc(uint32_t a) { (void)a; }
+static inline void plat_sp_note(uint32_t a, uint64_t v) { (void)a; (void)v; }
+static inline void plat_deep(uint32_t a, int d) { (void)a; (void)d; }
+static inline void plat_leak(uint32_t a, uint64_t b, uint64_t c) { (void)a; (void)b; (void)c; }
+
 #endif
 
 extern uint32_t fpr[32];

@@ -31,6 +31,11 @@ def _wr(out, n, expr):
         out.append('r[%d] = %s;' % (n, expr))
 
 
+def _sp_note(out, i):
+    if (i.wrs >> 29) & 1:
+        out.append('plat_sp_note(0x%08x, r[29]);' % i.a)
+
+
 def _rd(n):
     return 'r[%d]' % n
 
@@ -378,15 +383,24 @@ def _branch_cond(i):
     }[x]
 
 
-def emit_function(f, name='run', static=True):
+def emit_function(f, name='run', static=True, fallthrough=0):
     ins = f.ins
     delay = _delay_addrs(f)
     for i in ins:
         if i.k in ('BR', 'BC1') and getattr(i, 'tgt', None) in delay:
             raise UnsupportedC('rama a un delay slot en %08x' % i.a)
 
+    indirect = any(i.k == 'JR' and i.s != 31 for i in ins)
     out = ['%svoid %s(void)' % ('static ' if static else '', name), '{',
-           'uint64_t ztmp = 0;', 'uint32_t jt = 0;', 'goto L%08x;' % f.a]
+           'uint64_t ztmp = 0;', 'uint32_t jt = 0;',
+           'plat_check_sp(0x%08x);' % f.a]
+    if indirect:
+        out.append('static const struct { uint32_t a; void *l; } jtab[] = {')
+        for q in ins:
+            if q.a not in delay:
+                out.append('  { 0x%08x, &&L%08x },' % (q.a, q.a))
+        out.append('};')
+    out.append('goto L%08x;' % f.a)
     j = 0
     n = len(ins)
     while j < n:
@@ -399,6 +413,7 @@ def emit_function(f, name='run', static=True):
             d = ins[j + 1]
             dlines = []
             emit_insn(d, dlines)
+            _sp_note(dlines, d)
             out.append('if (%s) {' % _branch_cond(i))
             out += dlines
             if f.a <= i.tgt <= f.end:
@@ -418,6 +433,7 @@ def emit_function(f, name='run', static=True):
             emit_insn(d, dlines)
             if i.k == 'JAL':
                 out.append('r[31] = %s;' % _u(i.a + 8))
+            _sp_note(dlines, d)
             out += dlines
             if f.a <= i.tgt <= f.end and i.tgt != f.end:
                 # llamada/salto local (el retorno por $ra no se modela)
@@ -433,6 +449,7 @@ def emit_function(f, name='run', static=True):
             if i.d:
                 out.append('%s = %s;' % (_rd(i.d), _u(i.a + 8)))
             emit_insn(d, out)
+            _sp_note(out, d)
             out.append('guest_call(jt);')
             out.append('goto L%08x;' % (i.a + 8))
             j += 2
@@ -441,21 +458,30 @@ def emit_function(f, name='run', static=True):
             d = ins[j + 1]
             if i.s == 31:
                 emit_insn(d, out)
+                _sp_note(out, d)
+                out.append('plat_ret_pc(0x%08x);' % i.a)
                 out.append('return;')
             else:
                 out.append('jt = (uint32_t)%s;' % _rd(i.s))
                 emit_insn(d, out)
+                _sp_note(out, d)
+                if indirect:
+                    out.append('for (unsigned q = 0; q < sizeof(jtab)/sizeof(jtab[0]); q++)')
+                    out.append('  if (jtab[q].a == jt) goto *jtab[q].l;')
                 out.append('guest_call(jt);')
                 out.append('return;')
             j += 2
             continue
         emit_insn(i, out)
+        _sp_note(out, i)
         if j + 1 < n:
             out.append('goto L%08x;' % ins[j + 1].a)
         else:
-            out.append('return;')
+            out.append('goto L%08x;' % f.end)
         j += 1
     out.append('L%08x:' % f.end)
+    if fallthrough:
+        out.append('guest_call(%s);' % _u(fallthrough))
     out.append('return;')
     out.append('r[0] = 0;')
     out.append('}')

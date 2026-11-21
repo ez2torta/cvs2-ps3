@@ -15,19 +15,31 @@
 #include <math.h>
 
 #ifndef GUEST_SIZE
-#define GUEST_SIZE 0x8000000u          /* 128 MB; el guest usa ~4,6 MB */
+#define GUEST_SIZE 0x12100000u         /* cubre RAM + paginas de hardware 0x1200xxxx */
 #endif
 
 #define ADDR(reg, off) ((uint32_t)((uint32_t)r[reg] + (uint32_t)(int32_t)(off)))
 
 extern uint8_t *M;
 extern int guest_fault;
+extern uint64_t guest_calls;
+extern uint64_t plat_max_calls;
 extern uint64_t r[32], hi, lo, hi1, lo1;
 extern uint32_t fpr[32], facc[2], fcr31;
 extern int cc;
 
 void guest_call(uint32_t addr);
 void rt_unimpl(uint32_t addr);
+void plat_hle_call(const char *name, uint32_t addr);
+void plat_unimpl(uint32_t addr);
+void plat_bad_sp(uint32_t addr);
+void plat_check_sp(uint32_t addr);
+void plat_sp_note(uint32_t pc, uint64_t sp);
+void plat_deep(uint32_t addr, int depth);
+void plat_leak(uint32_t addr, uint64_t before, uint64_t after);
+void plat_ret_pc(uint32_t pc);
+void plat_pc(uint32_t pc);
+void plat_stop(void);
 
 static inline uint8_t rd8(uint32_t a)
 {
