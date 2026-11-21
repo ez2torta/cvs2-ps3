@@ -124,7 +124,7 @@ void plat_hle_call(const char *name, uint32_t addr)
         !strcmp(name, "sceKernelDelayThread") || !strcmp(name, "sceKernelSleepThread")) return;
     if (!strcmp(name, "sceKernelCreateSema") || !strcmp(name, "sceKernelCreateEventFlag")) { setret(1); return; }
     if (!strcmp(name, "sceKernelAllocPartitionMemory")) { setret(0x200); return; }
-    if (!strcmp(name, "sceKernelGetBlockHeadAddr")) { setret(0x00600000u); return; }
+    if (!strcmp(name, "sceKernelGetBlockHeadAddr")) { setret(0x02000000u); return; }
     if (!strcmp(name, "sceKernelMaxFreeMemSize")) { setret(32u << 20); return; }
     if (!strcmp(name, "sceKernelTotalFreeMemSize")) { setret(40u << 20); return; }
     if (!strcmp(name, "sceKernelGetThreadStackFreeSize")) { setret(0x20000); return; }
@@ -153,7 +153,59 @@ void plat_hle_call(const char *name, uint32_t addr)
     setret(0);
 }
 
-void plat_unimpl(uint32_t addr) { (void)addr; setret(0); }
+void plat_unimpl(uint32_t addr)
+{
+    setret(0);
+    switch (addr) {
+    case 0x1043f8: {                       /* sbrk */
+        static uint32_t brk = 0x00600000u;
+        uint32_t old = brk;
+        uint32_t inc = (uint32_t)r[4];
+        brk = (brk + inc + 7u) & ~7u;
+        if (brk > 0x03d00000u) setret((uint32_t)-1); else setret(old);
+        return;
+    }
+    case 0x118e18: {                       /* memchr */
+        const uint8_t *p = M + (uint32_t)r[4];
+        size_t k, n = (size_t)r[6]; int c = (int)(r[5] & 0xff);
+        for (k = 0; k < n; k++) if (p[k] == c) { setret((uint32_t)r[4] + (uint32_t)k); return; }
+        return;
+    }
+    case 0x118ef8: {                       /* memcmp */
+        const uint8_t *a = M + (uint32_t)r[4], *b = M + (uint32_t)r[5];
+        size_t k, n = (size_t)r[6];
+        for (k = 0; k < n; k++) if (a[k] != b[k]) { setret((uint32_t)(int32_t)(a[k] - b[k])); return; }
+        return;
+    }
+    case 0x119148:                         /* memset */
+        memset(M + (uint32_t)r[4], (int)(r[5] & 0xff), (size_t)r[6]);
+        setret((uint32_t)r[4]); return;
+    case 0x11ac50:                         /* strcat */
+        strcat((char *)M + (uint32_t)r[4], (const char *)M + (uint32_t)r[5]);
+        setret((uint32_t)r[4]); return;
+    case 0x11ad80: {                       /* strchr */
+        char *p = strchr((char *)M + (uint32_t)r[4], (int)(r[5] & 0xff));
+        setret(p ? (uint32_t)(p - (char *)M) : 0); return;
+    }
+    case 0x11af10:                         /* strcmp */
+        setret((uint32_t)(int32_t)strcmp((char *)M + (uint32_t)r[4], (char *)M + (uint32_t)r[5])); return;
+    case 0x11b058:                         /* strcpy */
+        strcpy((char *)M + (uint32_t)r[4], (char *)M + (uint32_t)r[5]);
+        setret((uint32_t)r[4]); return;
+    case 0x11b1d0:                         /* strlen */
+        setret((uint32_t)strlen((char *)M + (uint32_t)r[4])); return;
+    case 0x11b308:                         /* strncat */
+        strncat((char *)M + (uint32_t)r[4], (char *)M + (uint32_t)r[5], (size_t)r[6]);
+        setret((uint32_t)r[4]); return;
+    case 0x11b4b8:                         /* strncmp */
+        setret((uint32_t)(int32_t)strncmp((char *)M + (uint32_t)r[4], (char *)M + (uint32_t)r[5], (size_t)r[6])); return;
+    case 0x11b670:                         /* strncpy */
+        strncpy((char *)M + (uint32_t)r[4], (char *)M + (uint32_t)r[5], (size_t)r[6]);
+        setret((uint32_t)r[4]); return;
+    default:
+        break;
+    }
+}
 void plat_bad_sp(uint32_t a) { (void)a; }
 void plat_check_sp(uint32_t a)
 {
