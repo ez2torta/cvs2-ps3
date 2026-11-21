@@ -139,6 +139,7 @@ void plat_hle_call(const char *name, uint32_t addr)
 
     if (!strcmp(name, "ADXT_Create")) { setret(0x00550000u); return; }
     if (!strcmp(name, "ADXF_GetPtStat") || !strcmp(name, "ADXF_GetStat")) { setret(3); return; }
+    if (!strcmp(name, "ADXF_OpenAfs") || !strcmp(name, "ADXF_Open")) { setret(0x00551000u); return; }
     if (!strncmp(name, "ADXT_", 5) || !strncmp(name, "ADXF_", 5)) return;
 
     if (!strncmp(name, "sceDma", 6) || !strncmp(name, "sceVif", 6) ||

@@ -47,6 +47,9 @@ es del lanzador/.pkg de HEN, no del port.
 La v5 registra cada HLE nuevo, cada `sceIoOpen` con su ruta y los primeros `flMemset` con sus
 argumentos, para diagnosticar bucles de inicializacion.
 
+La v7 devuelve un handle no nulo en `ADXF_OpenAfs`/`ADXF_Open` (sin eso `LoadBin`
+reintentaba AFS para siempre).
+
 La v6 implementa en PS3 `sbrk`, `memset`, `strlen`, `strcpy`, `strcmp`, etc. (eran stubs que
 devolvian 0). Sin eso, el `malloc(24 MB)` de `flInitialize` fallaba, imprimia "failed to
 allocate memory" y `main` reintentaba para siempre.
