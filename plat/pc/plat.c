@@ -326,10 +326,19 @@ void plat_leak(uint32_t addr, uint64_t before, uint64_t after)
     fflush(stderr);
 }
 
+uint64_t plat_frames;
+void plat_frame(void)
+{
+    plat_frames++;
+    if (plat_verbose && (plat_frames % 60) == 1)
+        fprintf(stderr, "[frame] %llu calls=%llu\n", (unsigned long long)plat_frames,
+                (unsigned long long)guest_calls);
+}
+
 void plat_stop(void)
 {
-    fprintf(stderr, "\n[stop] calls=%llu fn=%08x pc=%08x ra=%08x sp=%08llx\n",
-            (unsigned long long)guest_calls, plat_last_fn, plat_last_pc,
+    fprintf(stderr, "\n[stop] frames=%llu calls=%llu fn=%08x pc=%08x ra=%08x sp=%08llx\n",
+            (unsigned long long)plat_frames, (unsigned long long)guest_calls, plat_last_fn, plat_last_pc,
             (uint32_t)r[31], (unsigned long long)r[29]);
     fflush(stderr);
     _exit(0);

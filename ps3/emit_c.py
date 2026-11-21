@@ -184,6 +184,7 @@ def main():
         fo.write('__attribute__((weak)) void plat_ret_pc(uint32_t p) { (void)p; }\n')
         fo.write('__attribute__((weak)) void plat_pc(uint32_t p) { (void)p; }\n')
         fo.write('__attribute__((weak)) void plat_stop(void) { }\n')
+        fo.write('__attribute__((weak)) void plat_frame(void) { }\n')
         fo.write('void rt_unimpl(uint32_t a) { plat_unimpl(a); }\n')
 
     with open(os.path.join(out, 'src', 'main.c'), 'w') as fo:

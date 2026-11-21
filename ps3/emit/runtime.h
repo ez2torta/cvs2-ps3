@@ -40,6 +40,7 @@ void plat_leak(uint32_t addr, uint64_t before, uint64_t after);
 void plat_ret_pc(uint32_t pc);
 void plat_pc(uint32_t pc);
 void plat_stop(void);
+void plat_frame(void);
 
 static inline uint8_t rd8(uint32_t a)
 {

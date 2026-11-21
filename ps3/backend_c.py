@@ -394,6 +394,8 @@ def emit_function(f, name='run', static=True, fallthrough=0):
     out = ['%svoid %s(void)' % ('static ' if static else '', name), '{',
            'uint64_t ztmp = 0;', 'uint32_t jt = 0;',
            'plat_check_sp(0x%08x);' % f.a]
+    if f.name == 'flFlip':
+        out.append('plat_frame();')
     if indirect:
         out.append('static const struct { uint32_t a; void *l; } jtab[] = {')
         for q in ins:

@@ -6,7 +6,7 @@ Fecha: 2026-11-21. Upstream r16. Ejecutable: `build/cvs2_pc` (gcc x86, `-O1`), m
 ## Comando
 
     scripts/build_pc.sh                 # emite, compila y ejecuta 15 s
-    CVS2_MAX_CALLS=2000000 scripts/dk sh -c 'timeout 20 ./build/cvs2_pc'
+    CVS2_MAX_CALLS=3000000 scripts/dk sh -c 'timeout 20 ./build/cvs2_pc'
 
 El límite `CVS2_MAX_CALLS` hace que el runtime pare de forma determinista y salga con código 0.
 
@@ -15,12 +15,13 @@ El límite `CVS2_MAX_CALLS` hace que el runtime pare de forma determinista y sal
 1. Lee `SLUS_202.46`, localiza la sección `main` y el símbolo `main` (`ps2_main`, 0x1450e0).
 2. Copia la imagen en la memoria del guest, fija `$gp=0x3f7c70`, `$sp=0x09f00000` y `argv`.
 3. Entra en `ps2_main` y ejecuta el código C traducido, con llamadas entre funciones, HLE y FPU.
-4. Registra la primera llamada a cada HLE. En una ejecución de 2 000 000 de llamadas aparecen
+4. Llega al **bucle de frames** (`flFlip`): 3 871 frames en 3 000 000 de llamadas (20 s).
+5. Registra la primera llamada a cada HLE. Aparecen
    **57 nombres distintos**, entre ellos:
    `sceSifInitRpc`, `sceSifLoadModule`, `sceGsResetGraph`, `sceDmaReset`, `sceVpu0Reset`,
    `sceMcInit`, `sceMcGetInfo`, `sceMcSync`, `ADXT_Create`, `ADXF_GetPtStat`, `SdrSendReq`,
    `flvecApplyMat`, `flSqrt`, `printf`.
-5. Termina de forma limpia con `[stop] calls=2000001 ...` (no cuelga ni corrompe la pila).
+6. Termina de forma limpia con `[stop] frames=3871 calls=3000001 ...` (no cuelga ni corrompe la pila).
 
 Ejemplo de traza (recortada):
 
@@ -32,7 +33,8 @@ Ejemplo de traza (recortada):
     [hle] sceDmaReset ...
     [hle] sceMcInit ...
     [hle] ADXT_Create ...
-    [stop] calls=2000001 fn=001237f0 ...
+    [frame] 3841 calls=2975863
+    [stop] frames=3871 calls=3000001 fn=001237f0 ...
 
 ## Atajos conscientes (no son el estado final)
 
