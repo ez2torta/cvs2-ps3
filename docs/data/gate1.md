@@ -7,6 +7,8 @@ Fecha: 2026-11-21. Paquete preparado; **medición pendiente de ejecutar en hardw
 El juego real (`SLUS_202.46`) arranca con el backend C y corre su bucle de frames **sin dibujar**
 (`gfx_stub`). `plat_frame` cuenta los frames y, al llegar a 300, para y escribe el resultado.
 
+El reloj arranca en el **primer `flFlip`** para no incluir el arranque; los 300 frames son de bucle.
+
 Esto mide la **lógica del juego + runtime C + stubs HLE** en la PPU. No mide VU1/GS reales
 (no hay emulación de GS todavía): esa parte de la compuerta sigue pendiente de la Fase 2/5.
 
@@ -33,7 +35,7 @@ PSL1GHT.
 
    Línea esperada:
 
-       frames=300 calls=... total_us=... us_frame=... ms_frame=... fault=0
+       frames=300 calls=... calls_frame=... total_us=... us_frame=... ms_frame=... fault=0
 
 También imprime un micro-benchmark de la capa de memoria:
 

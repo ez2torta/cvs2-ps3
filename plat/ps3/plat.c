@@ -13,7 +13,7 @@
 #include "runtime.h"
 #include "plat.h"
 
-extern uint64_t bench_t0, bench_hz;
+extern uint64_t bench_t0, bench_hz, bench_calls0;
 extern int bench_goal;
 extern uint64_t plat_frames;
 
@@ -105,13 +105,14 @@ static void report_and_exit(void)
     uint64_t dt = t1 - bench_t0;
     double total_us = bench_hz ? (double)dt * 1e6 / (double)bench_hz : 0.0;
     double per_us = plat_frames ? total_us / (double)plat_frames : 0.0;
-    printf("[bench] frames=%llu calls=%llu total_us=%.0f us/frame=%.1f ms/frame=%.3f fault=%d\n",
-           (unsigned long long)plat_frames, (unsigned long long)guest_calls,
+    double cpf = plat_frames ? (double)(guest_calls - bench_calls0) / (double)plat_frames : 0.0;
+    printf("[bench] frames=%llu calls=%llu calls_frame=%.1f total_us=%.0f us/frame=%.1f ms/frame=%.3f fault=%d\n",
+           (unsigned long long)plat_frames, (unsigned long long)guest_calls, cpf,
            total_us, per_us, per_us / 1000.0, guest_fault);
     FILE *f = fopen("/dev_hdd0/tmp/cvs2_bench.txt", "w");
     if (f) {
-        fprintf(f, "frames=%llu calls=%llu total_us=%.0f us_frame=%.1f ms_frame=%.3f fault=%d\n",
-                (unsigned long long)plat_frames, (unsigned long long)guest_calls,
+        fprintf(f, "frames=%llu calls=%llu calls_frame=%.1f total_us=%.0f us_frame=%.1f ms_frame=%.3f fault=%d\n",
+                (unsigned long long)plat_frames, (unsigned long long)guest_calls, cpf,
                 total_us, per_us, per_us / 1000.0, guest_fault);
         fclose(f);
     }
@@ -121,6 +122,10 @@ static void report_and_exit(void)
 
 void plat_frame(void)
 {
+    if (plat_frames == 0) {
+        bench_t0 = tb_read();
+        bench_calls0 = guest_calls;
+    }
     plat_frames++;
     if (plat_frames >= (uint64_t)bench_goal) report_and_exit();
 }

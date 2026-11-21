@@ -18,7 +18,7 @@
 extern const uint8_t guest_image_start[], guest_image_end[];
 extern uint32_t plat_last_fn;
 
-uint64_t bench_t0, bench_hz;
+uint64_t bench_t0, bench_hz, bench_calls0;
 int bench_goal = 300;
 uint64_t plat_frames;
 
