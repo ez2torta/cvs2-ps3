@@ -39,6 +39,8 @@ static uint64_t vcount;
 static uint64_t fake_time_us;
 
 /* ------------------------------------------------------------------ log */
+void plat_status(const char *msg) { (void)msg; }
+
 void plat_log(const char *fmt, ...)
 {
     va_list ap;

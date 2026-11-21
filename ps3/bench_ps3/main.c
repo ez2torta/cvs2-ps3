@@ -81,6 +81,7 @@ int main(int argc, char **argv)
     gfx_stub_init(640, 448, "CvS2 PS3 bench");
     bench_mem();
 
+    plat_status("started");
     bench_t0 = tb_read();
     guest_call(0x001450e0u);      /* ps2_main */
     printf("[bench] main devolvio: frames=%llu calls=%llu fault=%d\n",

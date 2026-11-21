@@ -29,9 +29,13 @@ PSL1GHT.
 2. Instálalo desde el gestor de paquetes de HEN (o copia `EBOOT.BIN` a
    `/dev_hdd0/game/CVS2BEN01/USRDIR/` si usas un lanzador de homebrew).
 3. Ejecuta **CvS2 PS3 Bench**.
-4. El resultado se imprime por stdout y se escribe en:
+4. El resultado se escribe en dos sitios (y por stdout):
 
+       /dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.txt
        /dev_hdd0/tmp/cvs2_bench.txt
+
+   Al arrancar escribe `started`; cada 30 frames escribe `running frames=...`; al terminar,
+   la linea final con `ms_frame`.
 
    Línea esperada:
 

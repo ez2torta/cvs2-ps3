@@ -30,6 +30,18 @@ static inline uint64_t tb_read(void)
 
 static void setret(uint64_t v) { r[2] = v; r[3] = 0; }
 
+void plat_status(const char *msg)
+{
+    const char *paths[2] = { "/dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.txt",
+                             "/dev_hdd0/tmp/cvs2_bench.txt" };
+    for (int i = 0; i < 2; i++) {
+        FILE *f = fopen(paths[i], "w");
+        if (f) { fputs(msg, f); fputc('\n', f); fclose(f); }
+    }
+    printf("[status] %s\n", msg);
+    fflush(stdout);
+}
+
 void plat_log(const char *fmt, ...) { (void)fmt; }
 void plat_fatal(const char *fmt, ...) { (void)fmt; sysProcessExit(1); }
 void rt_log(const char *fmt, ...) { (void)fmt; }
@@ -106,17 +118,12 @@ static void report_and_exit(void)
     double total_us = bench_hz ? (double)dt * 1e6 / (double)bench_hz : 0.0;
     double per_us = plat_frames ? total_us / (double)plat_frames : 0.0;
     double cpf = plat_frames ? (double)(guest_calls - bench_calls0) / (double)plat_frames : 0.0;
-    printf("[bench] frames=%llu calls=%llu calls_frame=%.1f total_us=%.0f us/frame=%.1f ms/frame=%.3f fault=%d\n",
-           (unsigned long long)plat_frames, (unsigned long long)guest_calls, cpf,
-           total_us, per_us, per_us / 1000.0, guest_fault);
-    FILE *f = fopen("/dev_hdd0/tmp/cvs2_bench.txt", "w");
-    if (f) {
-        fprintf(f, "frames=%llu calls=%llu calls_frame=%.1f total_us=%.0f us_frame=%.1f ms_frame=%.3f fault=%d\n",
-                (unsigned long long)plat_frames, (unsigned long long)guest_calls, cpf,
-                total_us, per_us, per_us / 1000.0, guest_fault);
-        fclose(f);
-    }
-    fflush(stdout);
+    char b[256];
+    snprintf(b, sizeof b,
+             "frames=%llu calls=%llu calls_frame=%.1f total_us=%.0f us_frame=%.1f ms_frame=%.3f fault=%d",
+             (unsigned long long)plat_frames, (unsigned long long)guest_calls, cpf,
+             total_us, per_us, per_us / 1000.0, guest_fault);
+    plat_status(b);
     sysProcessExit(0);
 }
 
@@ -127,6 +134,15 @@ void plat_frame(void)
         bench_calls0 = guest_calls;
     }
     plat_frames++;
+    if ((plat_frames % 30) == 0 && plat_frames < (uint64_t)bench_goal) {
+        char b[200];
+        uint64_t dt = tb_read() - bench_t0;
+        double us = bench_hz ? (double)dt * 1e6 / (double)bench_hz : 0.0;
+        snprintf(b, sizeof b, "running frames=%llu calls=%llu us_frame=%.1f",
+                 (unsigned long long)plat_frames, (unsigned long long)guest_calls,
+                 us / (double)plat_frames);
+        plat_status(b);
+    }
     if (plat_frames >= (uint64_t)bench_goal) report_and_exit();
 }
 
