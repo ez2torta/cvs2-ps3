@@ -64,6 +64,8 @@ RUNNER = r'''
 uint8_t *M; int mem_bad; int jov; int jcount;
 uint32_t jaddr[8192]; uint32_t jval_lo[8192]; uint32_t jval_hi[8192]; uint8_t jsz[8192];
 uint64_t r[32], hi, lo, hi1, lo1;
+uint32_t fpr[32], facc[2], fcr31;
+int cc;
 
 @FN@
 

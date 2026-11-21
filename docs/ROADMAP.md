@@ -23,7 +23,8 @@ Estimaciones: en días de trabajo efectivo de una persona. Son del primer análi
 | 1.3 | hecho | `scripts/check_refactor.sh` (salida byte a byte) |
 | 1.4 | hecho | `docs/adr/0002-backend.md` |
 | 1.5 | en curso: subconjunto entero | `ps3/backend_c.py`, `tests/difftest.py` (100x1000, 0 fallos) |
-| 1.6 a 1.8 | pendiente | ver `docs/PHASE1-STATUS.md` |
+| 1.6 | hecho | `ps3/emit_c.py` + `docs/data/emit_c.md` (13 105 funciones, 0 fallos, 63 s) |
+| 1.7 a 1.8 | pendiente | ver `docs/PHASE1-STATUS.md` |
 
 ---
 

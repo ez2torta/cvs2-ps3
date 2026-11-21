@@ -158,6 +158,30 @@ def emit_insn(i, out):
             out.append('wr64(%s+8, %s);' % (_a(i), _rd((rt + 1) & 31)))
         return
 
+    if k == 'FCVTW':
+        out.append('fpr[%d] = (uint32_t)(int32_t)ff(fpr[%d]);' % (i.d, i.t))
+        return
+    if k == 'FACC':
+        fs, ft, fd = i.d, i.t, (w >> 6) & 31
+        A = 'fpr[%d]' % fs
+        B = 'fpr[%d]' % ft
+        D = 'fpr[%d]' % fd
+        if i.x == 4:
+            out.append('%s = fb(sqrtf(ff(%s)));' % (D, B))
+        elif i.x == 22:
+            out.append('%s = fb(ff(%s) / sqrtf(ff(%s)));' % (D, A, B))
+        elif i.x in (24, 25, 26):
+            opn = {24: '+', 25: '-', 26: '*'}[i.x]
+            out.append('%s = fb(ff(%s) %s ff(%s));' % (D, A, opn, B))
+        elif i.x in (28, 29, 30, 31):
+            acc = 1 if i.x in (28, 29) else 0
+            opn = '+' if i.x in (28, 30) else '-'
+            out.append('%s = fb(ff(facc[%d]) %s (ff(%s) * ff(%s)));' % (D, acc, opn, A, B))
+            out.append('facc[%d] = %s;' % (acc, D))
+        else:
+            raise UnsupportedC('FACC fn=%d en %08x' % (i.x, i.a))
+        return
+
     if k != 'N':
         raise UnsupportedC('clase %s en %08x' % (k, i.a))
 
@@ -191,7 +215,8 @@ def emit_insn(i, out):
             _wr(out, rd, e)
             return
         if fn == 13:
-            raise UnsupportedC('break en %08x' % i.a)
+            out.append('/* break */')
+            return
         if fn == 15:
             return
         if fn == 16:
@@ -278,10 +303,68 @@ def emit_insn(i, out):
         return
     if op == 47:
         return
+    if op == 49:
+        out.append('fpr[%d] = rd32(%s);' % (rt, _a(i)))
+        return
+    if op == 57:
+        out.append('wr32(%s, fpr[%d]);' % (_a(i), rt))
+        return
+    if op == 17:
+        fmt = rs
+        if fmt == 0:                     # mfc1
+            _wr(out, rt, 's32(fpr[%d])' % rd)
+            return
+        if fmt == 2:                     # cfc1
+            _wr(out, rt, 'fcr31')
+            return
+        if fmt == 4:                     # mtc1
+            out.append('fpr[%d] = (uint32_t)%s;' % (rd, _rd(rt)))
+            return
+        if fmt == 6:                     # ctc1
+            out.append('fcr31 = (uint32_t)%s;' % _rd(rt))
+            return
+        if fmt == 16:
+            fs, ft, fd = i.d, i.t, (w >> 6) & 31
+            if 48 <= fn <= 63:
+                out.append('fpu_cmp(%d, fpr[%d], fpr[%d]);' % (fn, fs, ft))
+                return
+            if fn == 0:                  # add.s
+                out.append('fpr[%d] = fb(ff(fpr[%d]) + ff(fpr[%d]));' % (fd, fs, ft))
+                return
+            if fn == 1:                  # sub.s
+                out.append('fpr[%d] = fb(ff(fpr[%d]) - ff(fpr[%d]));' % (fd, fs, ft))
+                return
+            if fn == 2:                  # mul.s
+                out.append('fpr[%d] = fb(ff(fpr[%d]) * ff(fpr[%d]));' % (fd, fs, ft))
+                return
+            if fn == 3:                  # div.s
+                out.append('fpr[%d] = fb(ff(fpr[%d]) / ff(fpr[%d]));' % (fd, fs, ft))
+                return
+            if fn == 5:                  # abs.s
+                out.append('fpr[%d] = fpr[%d] & 0x7fffffffu;' % (fd, ft))
+                return
+            if fn == 6:                  # mov.s
+                if fd:
+                    out.append('fpr[%d] = fpr[%d];' % (fd, ft))
+                return
+            if fn == 7:                  # neg.s
+                out.append('fpr[%d] = fpr[%d] ^ 0x80000000u;' % (fd, ft))
+                return
+            if fn == 13:                 # trunc.w.s
+                out.append('fpr[%d] = (uint32_t)(int32_t)ff(fpr[%d]);' % (fd, ft))
+                return
+            raise UnsupportedC('COP1 fmt16 fn=%d en %08x' % (fn, i.a))
+        if fmt == 20 and fn == 32:       # cvt.s.w
+            fs, fd = i.d, (w >> 6) & 31
+            out.append('fpr[%d] = fb((float)(int32_t)fpr[%d]);' % (fd, fs))
+            return
+        raise UnsupportedC('COP1 fmt=%d en %08x' % (fmt, i.a))
     raise UnsupportedC('N op=%d en %08x' % (op, i.a))
 
 
 def _branch_cond(i):
+    if i.k == 'BC1':
+        return 'cc' if i.x == 'bc1t' else '!cc'
     s = _rd(i.s)
     t = _rd(i.t)
     x = i.x
@@ -295,16 +378,15 @@ def _branch_cond(i):
     }[x]
 
 
-def emit_function(f, name='run'):
+def emit_function(f, name='run', static=True):
     ins = f.ins
     delay = _delay_addrs(f)
     for i in ins:
         if i.k in ('BR', 'BC1') and getattr(i, 'tgt', None) in delay:
             raise UnsupportedC('rama a un delay slot en %08x' % i.a)
-        if i.k == 'BC1':
-            raise UnsupportedC('BC1 en %08x' % i.a)
 
-    out = ['static void %s(void)' % name, '{', 'uint64_t ztmp = 0;', 'goto L%08x;' % f.a]
+    out = ['%svoid %s(void)' % ('static ' if static else '', name), '{',
+           'uint64_t ztmp = 0;', 'uint32_t jt = 0;', 'goto L%08x;' % f.a]
     j = 0
     n = len(ins)
     while j < n:
@@ -313,25 +395,58 @@ def emit_function(f, name='run'):
             j += 1
             continue
         out.append('L%08x:' % i.a)
-        if i.k in ('BR',):
+        if i.k in ('BR', 'BC1'):
             d = ins[j + 1]
             dlines = []
             emit_insn(d, dlines)
             out.append('if (%s) {' % _branch_cond(i))
             out += dlines
-            out.append('goto L%08x;' % i.tgt)
+            if f.a <= i.tgt <= f.end:
+                out.append('goto L%08x;' % i.tgt)
+            else:
+                out.append('guest_call(%s);' % _u(i.tgt))
+                out.append('return;')
             out.append('}')
             if not i.lik:
                 out += dlines
             out.append('goto L%08x;' % (i.a + 8))
             j += 2
             continue
-        if i.k in ('J', 'JAL', 'JALR'):
-            raise UnsupportedC('%s en %08x' % (i.k, i.a))
+        if i.k in ('J', 'JAL'):
+            d = ins[j + 1]
+            dlines = []
+            emit_insn(d, dlines)
+            if i.k == 'JAL':
+                out.append('r[31] = %s;' % _u(i.a + 8))
+            out += dlines
+            if f.a <= i.tgt <= f.end and i.tgt != f.end:
+                # llamada/salto local (el retorno por $ra no se modela)
+                out.append('goto L%08x;' % i.tgt)
+            else:
+                out.append('guest_call(%s);' % _u(i.tgt))
+                out.append('return;' if i.k == 'J' else 'goto L%08x;' % (i.a + 8))
+            j += 2
+            continue
+        if i.k == 'JALR':
+            d = ins[j + 1]
+            out.append('jt = (uint32_t)%s;' % _rd(i.s))
+            if i.d:
+                out.append('%s = %s;' % (_rd(i.d), _u(i.a + 8)))
+            emit_insn(d, out)
+            out.append('guest_call(jt);')
+            out.append('goto L%08x;' % (i.a + 8))
+            j += 2
+            continue
         if i.k == 'JR':
             d = ins[j + 1]
-            emit_insn(d, out)
-            out.append('return;')
+            if i.s == 31:
+                emit_insn(d, out)
+                out.append('return;')
+            else:
+                out.append('jt = (uint32_t)%s;' % _rd(i.s))
+                emit_insn(d, out)
+                out.append('guest_call(jt);')
+                out.append('return;')
             j += 2
             continue
         emit_insn(i, out)
@@ -340,6 +455,8 @@ def emit_function(f, name='run'):
         else:
             out.append('return;')
         j += 1
+    out.append('L%08x:' % f.end)
+    out.append('return;')
     out.append('r[0] = 0;')
     out.append('}')
     return '\n'.join(out) + '\n'

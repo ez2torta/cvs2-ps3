@@ -1,7 +1,7 @@
 # CvS2-PS3
 
 Port a PlayStation 3 (con HEN) de la recompilación estática de Capcom vs. SNK 2 (versión PSP de upstream `cvs2src`).
-Meta: **60 fps sostenidos o se cancela.** Estado: **Fase 0 completada; Fase 1 en curso (1.0 a 1.4 hechos, 1.5 parcial).**
+Meta: **60 fps sostenidos o se cancela.** Estado: **Fase 0 completada; Fase 1 en curso (1.0 a 1.4 y 1.6 hechos, 1.5 parcial).**
 Detalle y números en `docs/PHASE1-STATUS.md`.
 
 Este repo no contiene el código de PSP ni datos del juego. Hace falta tu propio disco (NTSC-U, SLUS-20246).
@@ -32,6 +32,7 @@ La imagen `ps3dev-latest:latest` es la misma que usa `NotDC-PS3` en esta máquin
     python3 tests/ref/test_ref.py         # 1.2: pruebas del interprete
     python3 tests/ref/smoke.py            # 1.2: 100 funciones sin Unsupported
     python3 tests/difftest.py --limit 100 --states 1000   # 1.5: interprete vs C
+    scripts/build_emit_c.sh               # 1.6: emite todo a C y compila/enlaza en x86
 
 ## Estructura
 
@@ -43,6 +44,8 @@ La imagen `ps3dev-latest:latest` es la misma que usa `NotDC-PS3` en esta máquin
     upstream/        (enlace, ignorado por git) código de PSP fijado
     ps3/frontend/    frontend del recompilador + backend Allegrex de referencia
     ps3/backend_c.py backend C de validacion (tarea 1.5)
+    ps3/emit_c.py    emision completa a C y compilacion x86 (tarea 1.6)
+    ps3/emit/        runtime.h del programa C completo
     ps3/bench/       micro-benchmark de orden de bytes para la PPU
     tests/ref/       interprete R5900 de referencia y runtime C del difftest
     tests/difftest.py compara interprete y backend C

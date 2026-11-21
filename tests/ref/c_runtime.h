@@ -9,10 +9,52 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <math.h>
 
 #ifndef MEMSZ
 #define MEMSZ 0x200000u
 #endif
+
+extern uint32_t fpr[32];
+extern uint32_t facc[2];
+extern uint32_t fcr31;
+extern int cc;
+
+static inline float ff(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
+static inline uint32_t fb(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+
+static inline void fpu_setcc(int v)
+{
+    cc = v ? 1 : 0;
+    fcr31 = (fcr31 & ~(1u << 23)) | ((uint32_t)cc << 23);
+}
+
+/* condiciones c.<op>.s (MIPS COP1 fmt 16, fn 48..63) */
+static inline void fpu_cmp(int fn, uint32_t a, uint32_t b)
+{
+    float x = ff(a), y = ff(b);
+    int u = isnan(x) || isnan(y);
+    int v = 0;
+    switch (fn) {
+    case 48: v = 0; break;                       /* c.f.s   */
+    case 49: v = u; break;                       /* c.un.s  */
+    case 50: v = !u && x == y; break;            /* c.eq.s  */
+    case 51: v = u || x == y; break;             /* c.ueq.s */
+    case 52: v = !u && x < y; break;             /* c.olt.s */
+    case 53: v = u || x < y; break;              /* c.ult.s */
+    case 54: v = !u && x <= y; break;            /* c.ole.s */
+    case 55: v = u || x <= y; break;             /* c.ule.s */
+    case 56: v = 0; break;                       /* c.sf.s  */
+    case 57: v = u || !(x <= y); break;          /* c.ngle.s*/
+    case 58: v = !u && x == y; break;            /* c.seq.s */
+    case 59: v = !u && x != y; break;            /* c.ngl.s */
+    case 60: v = !u && x < y; break;             /* c.lt.s  */
+    case 61: v = !u && !(x >= y); break;         /* c.nge.s */
+    case 62: v = !u && x <= y; break;            /* c.le.s  */
+    case 63: v = !u && !(x > y); break;          /* c.ngt.s */
+    }
+    fpu_setcc(v);
+}
 
 #define ADDR(reg, off) ((uint32_t)((uint32_t)r[reg] + (uint32_t)(int32_t)(off)))
 
