@@ -47,6 +47,7 @@ int main(int argc, char **argv)
 {
     (void)argc; (void)argv;
     plat_status("main-enter");
+    plat_start_watchdog();
     M = guest_ram;
     HW = hw_page;
     plat_status("mem-set");

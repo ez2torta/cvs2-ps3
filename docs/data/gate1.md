@@ -33,8 +33,11 @@ breadcrumbs con llamadas `sysLv2FsOpen` (sin depender de `fopen`) en:
     /dev_hdd0/cvs2_bench.txt
     /dev_usb000/cvs2_bench.txt
 
-Orden esperado: `main-enter`, `mem-set`, `hw-seeded`, `guest-loaded`, `gfx`, `mem-bench`,
-`started`, luego `running frames=...` cada 30 frames y el resultado final.
+El archivo es **acumulativo** (la primera linea trunca, las demas se anaden). Orden esperado:
+`main-enter`, `mem-set`, `hw-seeded`, `guest-loaded`, `gfx`, `mem-bench`, `started`,
+`frame-progress` en los frames 1/5/10, `running` cada 30 frames y el resultado final.
+Ademas un hilo watchdog escribe `alive frames=... calls=... fn=... ra=... sp=...` cada segundo,
+asi que aunque el juego se cuelgue se ve donde esta.
 
 Si no aparece **ni `main-enter`**, el `.pkg` no está arrancando (o el BSS de 69 MB no se puede
 cargar). En ese caso instala `build/ps3_bench/cvs2_probe.pkg` (TITLE_ID `CVS2PRO01`), una sonda

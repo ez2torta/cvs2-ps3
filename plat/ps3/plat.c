@@ -11,6 +11,8 @@
 #include <lv2/process.h>
 #include <lv2/sysfs.h>
 #include <sys/file.h>
+#include <sys/thread.h>
+#include <sys/systime.h>
 
 #include "runtime.h"
 #include "plat.h"
@@ -32,25 +34,32 @@ static inline uint64_t tb_read(void)
 
 static void setret(uint64_t v) { r[2] = v; r[3] = 0; }
 
+static int status_first = 1;
+static uint64_t status_seq;
+
 void plat_status(const char *msg)
 {
     char b[512];
-    int n = snprintf(b, sizeof b, "%s\n", msg);
+    int n = snprintf(b, sizeof b, "%06llu %s | frames=%llu calls=%llu fn=%08x ra=%08x sp=%08x\n",
+                     (unsigned long long)status_seq++, msg,
+                     (unsigned long long)plat_frames, (unsigned long long)guest_calls,
+                     plat_last_fn, (uint32_t)r[31], (uint32_t)r[29]);
     static int tried_mkdir;
     if (!tried_mkdir) { sysLv2FsMkdir("/dev_hdd0/tmp", 0777); tried_mkdir = 1; }
     const char *paths[4] = { "/dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.txt",
                              "/dev_hdd0/tmp/cvs2_bench.txt",
                              "/dev_hdd0/cvs2_bench.txt",
                              "/dev_usb000/cvs2_bench.txt" };
+    int flags = SYS_O_WRONLY | SYS_O_CREAT | (status_first ? SYS_O_TRUNC : SYS_O_APPEND);
     for (int i = 0; i < 4; i++) {
         s32 fd = -1;
-        if (sysLv2FsOpen(paths[i], SYS_O_WRONLY | SYS_O_CREAT | SYS_O_TRUNC,
-                         &fd, 0666, NULL, 0) == 0 && fd >= 0) {
+        if (sysLv2FsOpen(paths[i], flags, &fd, 0666, NULL, 0) == 0 && fd >= 0) {
             u64 w = 0;
             sysLv2FsWrite(fd, b, (u64)n, &w);
             sysLv2FsClose(fd);
         }
     }
+    status_first = 0;
     printf("[status] %s\n", msg);
     fflush(stdout);
 }
@@ -124,6 +133,25 @@ void plat_leak(uint32_t a, uint64_t b, uint64_t c) { (void)a; (void)b; (void)c; 
 void plat_ret_pc(uint32_t p) { (void)p; }
 void plat_pc(uint32_t p) { (void)p; }
 
+static void watchdog(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        char b[256];
+        snprintf(b, sizeof b, "alive frames=%llu calls=%llu fn=%08x ra=%08x sp=%08x",
+                 (unsigned long long)plat_frames, (unsigned long long)guest_calls,
+                 plat_last_fn, (uint32_t)r[31], (uint32_t)r[29]);
+        plat_status(b);
+        sysUsleep(1000000);
+    }
+}
+
+void plat_start_watchdog(void)
+{
+    sys_ppu_thread_t th;
+    sysThreadCreate(&th, watchdog, NULL, 1000, 0x4000, 0, "cvs2-wd");
+}
+
 static void report_and_exit(void)
 {
     uint64_t t1 = tb_read();
@@ -147,6 +175,8 @@ void plat_frame(void)
         bench_calls0 = guest_calls;
     }
     plat_frames++;
+    if (plat_frames == 1 || plat_frames == 5 || plat_frames == 10)
+        plat_status("frame-progress");
     if ((plat_frames % 30) == 0 && plat_frames < (uint64_t)bench_goal) {
         char b[200];
         uint64_t dt = tb_read() - bench_t0;

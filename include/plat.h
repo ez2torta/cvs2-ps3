@@ -19,6 +19,7 @@ void plat_log(const char *fmt, ...);
 void plat_fatal(const char *fmt, ...);
 extern int plat_verbose;
 void plat_status(const char *msg);
+void plat_start_watchdog(void);
 
 /* --- tiempo -------------------------------------------------------------- */
 uint64_t plat_time_us(void);          /* monotono, microsegundos */
