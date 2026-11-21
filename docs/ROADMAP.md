@@ -13,6 +13,18 @@ Prerrequisitos de entorno (se comprueban con `scripts/setup.sh`):
 
 Estimaciones: en días de trabajo efectivo de una persona. Son del primer análisis, no promesas.
 
+## Estado (2026-11-21)
+
+| Tarea | Estado | Evidencia |
+|---|---|---|
+| 1.0 | hecho | `baseline/SHA256SUMS` |
+| 1.1 | hecho (medida en PPU pendiente) | `docs/adr/0001-endianness.md`, `ps3/bench/endian.c` |
+| 1.2 | hecho | `tests/ref/{r5900_ref,test_ref,smoke}.py` |
+| 1.3 | hecho | `scripts/check_refactor.sh` (salida byte a byte) |
+| 1.4 | hecho | `docs/adr/0002-backend.md` |
+| 1.5 | en curso: subconjunto entero | `ps3/backend_c.py`, `tests/difftest.py` (100x1000, 0 fallos) |
+| 1.6 a 1.8 | pendiente | ver `docs/PHASE1-STATUS.md` |
+
 ---
 
 ## Fase 1: núcleo traductor y compuerta de viabilidad (~5 a 7 semanas)

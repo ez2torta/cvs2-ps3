@@ -12,6 +12,9 @@ Este repo **no incluye** el código de PSP ni datos del juego. `upstream/` está
 | Ejecutable del juego | `SLUS_202.46` NTSC-U v1.01, md5 `c3d7795d6609aa66d6c39deb45e6cfdd`, sha256 `46ab088ecadb7b4542c397bdd63747931260dbc040f08fa2fca8593e3e1dad2d`, 4854308 bytes |
 | Licencia del fuente | **no se encontró archivo LICENSE** en el árbol recibido. No redistribuir sin permiso del autor |
 
+Tareas probadas con este hash: Fase 0, 1.0, 1.1, 1.2, 1.3, 1.4 y el subconjunto entero de 1.5
+(ver `PHASE1-STATUS.md`).
+
 ## Cómo enlazarlo
 
     ln -s /ruta/a/cvs2src upstream        # o: scripts/setup.sh /ruta/a/cvs2src
