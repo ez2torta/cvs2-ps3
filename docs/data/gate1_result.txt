@@ -1,0 +1,18 @@
+Resultado de la compuerta 1.8 en PS3 real (HEN), 2026-11-21.
+Paquete: cvs2_bench_v7.pkg (TITLE_ID CVS2BEN01), md5 e11a264d2d550b0af213150c6877db91.
+Backend: C portable, ppu-gcc -O2 -mcpu=cell. Sin dibujo (gfx_stub), HLE fijas.
+
+Lineas del log (/dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.txt):
+
+000076 running frames=120 calls=101607 us_frame=2909.6
+000077 running frames=150 calls=125022 us_frame=2471.6
+000078 running frames=180 calls=148437 us_frame=2180.2
+000079 running frames=210 calls=171852 us_frame=1972.0
+000080 running frames=240 calls=195267 us_frame=1815.6
+000081 running frames=270 calls=218682 us_frame=1694.4
+000082 alive frames=285 calls=230633
+000083 frames=300 calls=242097 calls_frame=786.8 total_us=480673 us_frame=1602.2 ms_frame=1.602 fault=0
+
+Conclusion: la logica del juego cuesta 1,602 ms/frame en la PPU. El umbral de 8 ms se cumple
+con 14,998 ms de margen sobre el presupuesto de 16,6 ms. VU1+GS no esta medido todavia
+(no hay emulacion de GS/VU en este benchmark).
