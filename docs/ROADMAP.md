@@ -25,7 +25,7 @@ Estimaciones: en días de trabajo efectivo de una persona. Son del primer análi
 | 1.5 | en curso: subconjunto entero | `ps3/backend_c.py`, `tests/difftest.py` (100x1000, 0 fallos) |
 | 1.6 | hecho | `ps3/emit_c.py` + `docs/data/emit_c.md` (13 105 funciones, 0 fallos, 63 s) |
 | 1.7 | en curso: arranque x86 | `plat/pc/`, `scripts/build_pc.sh`, `docs/data/pc_boot.md` |
-| 1.8 | paquete listo, medición pendiente | `docs/data/gate1.md`, `build/ps3_bench/cvs2_bench.pkg` |
+| 1.8 | lógica PASA (1,602 ms/frame); VU1/GS pendiente | `docs/data/gate1.md` |
 
 ---
 

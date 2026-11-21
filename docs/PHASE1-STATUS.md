@@ -15,7 +15,7 @@ Upstream: cvs2src r16 (`2939829`), fijado en `upstream/`. Baseline de PSP en `ba
 | 1.5 Backend C de validacion | **en curso** | `ps3/backend_c.py` (+ `tests/ref/c_runtime.h`, `tests/difftest.py`): subconjunto entero, 100 funciones x 1000 estados, 0 fallos |
 | 1.6 Emision completa en C y x86 | **hecho** | `ps3/emit_c.py`: 13 105 funciones, 1 831 513 lineas, 100 archivos; compila y enlaza en 63 s (`docs/data/emit_c.md`) |
 | 1.7 Capa `plat_*` y runtime en PC | **en curso: arranque funcionando** | `include/plat.h`, `include/gfx.h`, `plat/pc/`; `scripts/build_pc.sh`; 3 M llamadas, 3 871 frames, 57 HLE, salida limpia (`docs/data/pc_boot.md`) |
-| 1.8 Compuerta de viabilidad | **paquete listo; medición pendiente** | `ps3/bench_ps3/`, `scripts/build_ps3_bench.sh`, `build/ps3_bench/cvs2_bench.pkg`; ver `docs/data/gate1.md` |
+| 1.8 Compuerta de viabilidad | **lógica PASA; VU1/GS pendiente** | 1,602 ms/frame en PS3 real (umbral 8 ms), 300 frames, 0 fallos; `docs/data/gate1.md` |
 
 ## Numeros medidos
 
@@ -52,6 +52,6 @@ Upstream: cvs2src r16 (`2939829`), fijado en `upstream/`. Baseline de PSP en `ba
 
 ## Siguiente paso concreto
 
-1. Ejecutar `cvs2_bench.pkg` en la PS3 y anotar `ms_frame` en `docs/data/gate1.md`.
-2. Con ese dato: seguir con C o pasar a PPC64 (ADR 0002).
-3. En paralelo, cerrar 1.7: HLE reales de SIF/MC/ADX y `gs.c` sobre `gfx_stub` para medir VU1+GS.
+1. Medir VU1+GS: compilar `gs.c`/`vu1.c` sobre `gfx_stub` o avanzar al backend RSX.
+2. Con ese dato, decidir si el C sigue o hace falta PPC64/SPU.
+3. Cerrar 1.7: HLE reales de SIF/MC/ADX y `gs.c` sobre `gfx_stub`.

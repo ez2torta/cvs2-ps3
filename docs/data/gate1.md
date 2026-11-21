@@ -79,23 +79,33 @@ También imprime un micro-benchmark de la capa de memoria:
 
     [bench] mem: X ns por palabra leida (262144 palabras)
 
-## Umbrales (plan §8)
+## Resultado en hardware (2026-11-21)
+
+PS3 real con HEN, `cvs2_bench_v7.pkg`, backend C `-O2`:
+
+```text
+frames=300 calls=242097 calls_frame=786.8 total_us=480673 us_frame=1602.2 ms_frame=1.602 fault=0
+```
 
 | Medida | Umbral | Resultado |
 |---|---|---|
-| Lógica del juego por frame | < 8 ms | **pendiente** |
+| Lógica del juego por frame | < 8 ms | **1,602 ms: PASA** |
 | VU1 + GS por frame | < 6 ms | no medido (sin emulación GS/VU) |
-| Frame completo | < 16,6 ms con 2 ms de margen | **pendiente** |
+| Frame completo | < 16,6 ms con 2 ms de margen | pendiente de VU1/GS |
 
-Si `ms_frame` supera 8 ms, la compuerta de la Fase 1 falla con C portable y se pasa al backend
-PPC64 (ADR 0002). Si el coste es bajo, se sigue con C y se reserva el margen para VU1/GS/RSX.
+Margen: con el presupuesto de 16,6 ms quedan **14,998 ms**; si VU1+GS costara los 6 ms del
+umbral, el frame saldría en **7,6 ms**. La lógica deja mucho margen.
+
+Con este dato, el **backend C es viable** y no hay urgencia de pasar a PPC64 (ADR 0002); se
+revisa si VU1/GS o el backend RSX consumen el margen.
 
 ## Notas de interpretación
 
 - El bucle corre con HLE fijas (SIF/MC/ADX devuelven valores constantes), así que el trabajo por
   frame es representativo de la lógica, no de la inicialización completa.
-- `frames=300` incluye los frames de arranque/menús que el juego ejecute antes de estabilizarse;
-  comparar con una segunda ejecución cambiando `bench_goal` si hace falta.
+- El reloj arranca en el primer `flFlip`; no incluye `flInitialize` ni la carga inicial.
+- La media de 1,602 ms incluye el calentamiento de los primeros frames (empezó en ~2,9 ms y
+  bajó a ~1,6 ms); una segunda ejecución con más frames puede dar una mediana algo menor.
 - La memoria del guest son 64 MB (`GUEST_RAM=0x04000000`) y las páginas de hardware
   (`0x10000000..`) se mapean a 2 MB aparte (`CVS2_HW_PAGE`).
 - El binario usa `-O2 -mcpu=cell -mhard_float -mno-altivec`, como el resto de homebrew de la PS3.
