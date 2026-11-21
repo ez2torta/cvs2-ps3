@@ -44,6 +44,9 @@ cargar). En ese caso instala `build/ps3_bench/cvs2_probe.pkg` (TITLE_ID `CVS2PRO
 mínima que solo escribe `probe-ok` en los mismos sitios. Si la sonda tampoco escribe, el problema
 es del lanzador/.pkg de HEN, no del port.
 
+La v5 registra cada HLE nuevo, cada `sceIoOpen` con su ruta y los primeros `flMemset` con sus
+argumentos, para diagnosticar bucles de inicializacion.
+
 **Importante:** la PS3 es big-endian; a partir de la v3 `runtime.h` hace el cambio de bytes de
 los accesos al guest (`CVS2_GUEST_BSWAP`). La v1/v2 leían las palabras invertidas y podían colgarse.
 

@@ -34,6 +34,17 @@ static inline uint64_t tb_read(void)
 
 static void setret(uint64_t v) { r[2] = v; r[3] = 0; }
 
+static void gstr(uint32_t a, char *out, int n)
+{
+    int i;
+    for (i = 0; i + 1 < n; i++) {
+        char c = (char)rd8(a + (uint32_t)i);
+        out[i] = c;
+        if (!c) break;
+    }
+    out[i] = 0;
+}
+
 static int status_first = 1;
 static uint64_t status_seq;
 
@@ -86,6 +97,25 @@ static uint32_t vcount;
 
 void plat_hle_call(const char *name, uint32_t addr)
 {
+    static const char *seen[600];
+    static int nseen;
+    int known = 0;
+    for (int i = 0; i < nseen; i++) if (!strcmp(seen[i], name)) { known = 1; break; }
+    if (!known) {
+        char b[200];
+        snprintf(b, sizeof b, "hle %s a0=%08x a1=%08x a2=%08x a3=%08x",
+                 name, (uint32_t)r[4], (uint32_t)r[5], (uint32_t)r[6], (uint32_t)r[7]);
+        if (nseen < 600) seen[nseen++] = name;
+        plat_status(b);
+    }
+    if (!strcmp(name, "sceIoOpen")) {
+        char path[160], b[240];
+        gstr((uint32_t)r[4], path, sizeof path);
+        snprintf(b, sizeof b, "open %s", path);
+        plat_status(b);
+        setret((uint32_t)-1);
+        return;
+    }
     (void)addr;
     setret(0);
     if (!strcmp(name, "sceKernelGetThreadId")) { setret(1); return; }
@@ -119,14 +149,26 @@ void plat_hle_call(const char *name, uint32_t addr)
         !strncmp(name, "sceIO", 5) || !strncmp(name, "sceIo", 5)) return;
     if (!strcmp(name, "sceDisplayGetVcount")) { setret(vcount++); return; }
     if (!strncmp(name, "sceDisplay", 10)) { vcount++; return; }
-    if (!strcmp(name, "sceIoOpen")) { setret((uint32_t)-1); return; }
     if (!strncmp(name, "fl", 2) || !strcmp(name, "printf") || !strcmp(name, "kputchar")) return;
     setret(0);
 }
 
 void plat_unimpl(uint32_t addr) { (void)addr; setret(0); }
 void plat_bad_sp(uint32_t a) { (void)a; }
-void plat_check_sp(uint32_t a) { plat_last_fn = a; }
+void plat_check_sp(uint32_t a)
+{
+    plat_last_fn = a;
+    if (a == 0x00124290u) {
+        static int n;
+        if (n++ < 8) {
+            char b[200];
+            snprintf(b, sizeof b, "flMemset a0=%08x a1=%08x a2=%llx a3=%08x",
+                     (uint32_t)r[4], (uint32_t)r[5],
+                     (unsigned long long)r[6], (uint32_t)r[7]);
+            plat_status(b);
+        }
+    }
+}
 void plat_sp_note(uint32_t a, uint64_t v) { (void)a; (void)v; }
 void plat_deep(uint32_t a, int d) { (void)a; (void)d; sysProcessExit(2); }
 void plat_leak(uint32_t a, uint64_t b, uint64_t c) { (void)a; (void)b; (void)c; }
