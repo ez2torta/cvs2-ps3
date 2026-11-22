@@ -14,9 +14,11 @@
 #include <sys/file.h>
 #include <sys/thread.h>
 #include <sys/systime.h>
+#include "pad.h"
 
 #include "runtime.h"
 #include "plat.h"
+#include "pad.h"
 #include "adxf.h"
 #include "cd.h"
 #include "dma.h"
@@ -315,6 +317,10 @@ void plat_hle_call(const char *name, uint32_t addr)
     if (!strcmp(name, "ADXF_GetPtStat") || !strcmp(name, "ADXF_GetStat")) { setret(3); return; }
     if (!strcmp(name, "ADXF_OpenAfs") || !strcmp(name, "ADXF_Open")) { setret(0x00551000u); return; }
     if (!strncmp(name, "ADXT_", 5) || !strncmp(name, "ADXF_", 5)) return;
+
+    { static int pad_inited;
+      if (!pad_inited) { pad_load("cvs2_input.txt"); pad_inited = 1; }
+      if (pad_hle(name)) return; }
 
     if (!strcmp(name, "sceDmaReset")) { setret(0); return; }
     if (!strcmp(name, "sceDmaGetChan")) { setret(dma_get_chan((int)r[4])); return; }

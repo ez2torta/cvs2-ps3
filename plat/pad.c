@@ -39,16 +39,26 @@ static uint16_t key_of(char c)
     return 0;
 }
 
+/* Guion por defecto (el de upstream/notes/input_to_match.txt): sin el, el juego
+ * se queda en el menu y no llega a lanzar VU1. */
+static const char default_script[] =
+    "@ 180:L 225:X 700:S 800:S 900:X 1000:X 1100:X 1200:X 1300:X 1400:X 1500:X "
+    "1600:X 1700:X 1800:X 1900:X 2000:X 2100:X 2200:X 2300:X";
+
 void pad_load(const char *path)
 {
-    FILE *f;
     char b[16384];
-    if (!path || !*path) return;
-    f = fopen(path, "rb");
-    if (!f) { plat_log("pad: no puedo abrir %s\n", path); return; }
-    int len = (int)fread(b, 1, sizeof b - 1, f);
-    fclose(f);
-    if (len < 0) len = 0;
+    int len = 0;
+    if (path && *path) {
+        plat_file *f = plat_file_open(path, 0);
+        if (f) {
+            len = plat_file_read(f, b, (int)sizeof b - 1);
+            plat_file_close(f);
+        } else {
+            plat_log("pad: no puedo abrir %s, uso el guion por defecto\n", path);
+        }
+    }
+    if (len <= 0) { strcpy(b, default_script); len = (int)strlen(b); }
     b[len] = 0;
     nev = 0;
     char *q = b;
