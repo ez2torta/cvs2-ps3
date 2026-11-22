@@ -137,6 +137,7 @@ class GuestMemory:
 class State:
     def __init__(self, mem):
         self.r = [0] * 32
+        self.rh = [0] * 32            # 64 bits altos de cada GPR (R5900: 128 bits)
         self.hi = 0
         self.lo = 0
         self.hi1 = 0
@@ -154,6 +155,7 @@ class State:
     def set(self, n, v):
         if n:
             self.r[n] = v & MASK64
+            self.rh[n] = MASK64 if (v >> 63) & 1 else 0
 
 
 # --- ejecucion de instrucciones no-rama ------------------------------------
@@ -336,14 +338,15 @@ def exec_insn(st, i):
     if k in ('LD',):
         if i.x == 'Q':
             st.set(rt, st.mem.rd64(a))
-            st.set((rt + 1) & 31, st.mem.rd64(a + 8))
+            if rt:
+                st.rh[rt] = st.mem.rd64(a + 8)
         else:
             st.set(rt, st.mem.rd64(a))
         return
     if k in ('SD',):
         if i.x == 'Q':
             st.mem.wr64(a, st.reg(rt))
-            st.mem.wr64(a + 8, st.reg((rt + 1) & 31))
+            st.mem.wr64(a + 8, st.rh[rt] if rt else 0)
         else:
             st.mem.wr64(a, st.reg(rt))
         return

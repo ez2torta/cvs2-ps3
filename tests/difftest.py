@@ -63,9 +63,16 @@ RUNNER = r'''
 
 uint8_t *M; int mem_bad; int jov; int jcount;
 uint32_t jaddr[8192]; uint32_t jval_lo[8192]; uint32_t jval_hi[8192]; uint8_t jsz[8192];
-uint64_t r[32], hi, lo, hi1, lo1;
+uint64_t r[32], rh[32], hi, lo, hi1, lo1;
 uint32_t fpr[32], facc[2], fcr31;
 int cc;
+
+static inline void setreg(int n, uint64_t v)
+{
+    if (!n) return;
+    r[n] = v;
+    rh[n] = (uint64_t)((int64_t)v >> 63);
+}
 
 @FN@
 
@@ -88,7 +95,7 @@ static uint64_t state_seed(uint64_t base, uint32_t addr, int k)
 static void set_state(uint64_t seed)
 {
     uint64_t s = seed;
-    for (int i = 0; i < 32; i++) r[i] = 0;
+    for (int i = 0; i < 32; i++) r[i] = rh[i] = 0;
     for (int i = 1; i < 29; i++) r[i] = smix(&s) & 0xfffffULL;
     r[29] = 0x100000ULL;
     r[31] = 0xdeadbe00ULL;
@@ -220,6 +227,7 @@ def main():
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--elf', default=None)
     ap.add_argument('--keep', action='store_true')
+    ap.add_argument('--addr', type=lambda x: int(x, 0), default=None, help='solo esta funcion')
     a = ap.parse_args()
 
     elf = a.elf or os.path.join(ROOT, 'build', 'psp_work', 'build', 'SLUS_pp.elf')
@@ -235,6 +243,8 @@ def main():
     cands = []
     for f in r.funcs:
         f._image, f._base = e.image, e.base
+        if a.addr is not None and f.a != a.addr:
+            continue
         g = smoke.candidate(f)
         if g is not None:
             cands.append(g)

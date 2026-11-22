@@ -28,7 +28,7 @@ def _a(i):
 
 def _wr(out, n, expr):
     if n:
-        out.append('r[%d] = %s;' % (n, expr))
+        out.append('setreg(%d, %s);' % (n, expr))
 
 
 def _sp_note(out, i):
@@ -150,17 +150,15 @@ def emit_insn(i, out):
         return
     if k == 'LD':
         if i.x == 'Q':
-            _wr(out, rt, 'rd64(%s)' % _a(i))
-            n2 = (rt + 1) & 31
-            if n2:
-                out.append('%s = rd64(%s);' % (_rd(n2), _a(i) + '+8'))
+            out.append('setreg(%d, rd64(%s));' % (rt, _a(i)))
+            out.append('rh[%d] = rd64(%s);' % (rt, _a(i) + '+8'))
         else:
             _wr(out, rt, 'rd64(%s)' % _a(i))
         return
     if k == 'SD':
         out.append('wr64(%s, %s);' % (_a(i), _rd(rt)))
         if i.x == 'Q':
-            out.append('wr64(%s+8, %s);' % (_a(i), _rd((rt + 1) & 31)))
+            out.append('wr64(%s+8, rh[%d]);' % (_a(i), rt))
         return
 
     if k == 'FCVTW':
@@ -434,7 +432,7 @@ def emit_function(f, name='run', static=True, fallthrough=0):
             dlines = []
             emit_insn(d, dlines)
             if i.k == 'JAL':
-                out.append('r[31] = %s;' % _u(i.a + 8))
+                out.append('setreg(31, %s);' % _u(i.a + 8))
             _sp_note(dlines, d)
             out += dlines
             if f.a <= i.tgt <= f.end and i.tgt != f.end:
@@ -485,6 +483,6 @@ def emit_function(f, name='run', static=True, fallthrough=0):
     if fallthrough:
         out.append('guest_call(%s);' % _u(fallthrough))
     out.append('return;')
-    out.append('r[0] = 0;')
+    out.append('r[0] = 0; rh[0] = 0;')
     out.append('}')
     return '\n'.join(out) + '\n'

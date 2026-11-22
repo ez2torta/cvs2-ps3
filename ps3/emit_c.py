@@ -97,7 +97,14 @@ def main():
             wrappers.append('void %s(void) { plat_unimpl(0x%08x); }' % (name, f.a))
             continue
         if f.name == 'flPS2DmaWait':
-            code = ('void %s(void) { wr32(0x45ed84u, 0); wr32(0x45edb4u, 0); r[2] = 1; }\n' % name)
+            code = ('void %s(void) { dma_flush(); wr32(0x45ed84u, 0); wr32(0x45edb4u, 0); r[2] = 1; }\n' % name)
+            emitted.append((f, code))
+            stats['emitted'] += 1
+            stats['lines'] += code.count('\n')
+            stats['bytes'] += len(code)
+            continue
+        if f.name == 'flPS2DmaAddQueue':
+            code = ('void %s(void) { dma_add_queue((uint32_t)r[4], (uint32_t)r[5]); r[2] = 0; }\n' % name)
             emitted.append((f, code))
             stats['emitted'] += 1
             stats['lines'] += code.count('\n')
@@ -170,8 +177,8 @@ def main():
 
     with open(os.path.join(out, 'src', 'runtime.c'), 'w') as fo:
         fo.write('#include "runtime.h"\n\n')
-        fo.write('uint8_t *M;\nuint8_t *HW;\nint guest_fault;\nuint64_t guest_calls;\nuint64_t plat_max_calls;\n')
-        fo.write('uint64_t r[32], hi, lo, hi1, lo1;\n')
+        fo.write('uint8_t *M;\nuint8_t *HW;\nuint8_t *SCRATCH;\nuint32_t plat_watch_addr;\nuint32_t plat_watch_size;\nint guest_fault;\nuint64_t guest_calls;\nuint64_t plat_max_calls;\n')
+        fo.write('uint64_t r[32], rh[32], hi, lo, hi1, lo1;\n')
         fo.write('uint32_t fpr[32], facc[2], fcr31;\nint cc;\n')
         fo.write('__attribute__((weak)) void plat_hle_call(const char *n, uint32_t a) '
                  '{ (void)n; (void)a; r[2] = 0; }\n')

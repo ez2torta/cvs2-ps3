@@ -31,10 +31,14 @@
 #define ADDR(reg, off) ((uint32_t)((uint32_t)r[reg] + (uint32_t)(int32_t)(off)))
 
 extern uint8_t *M;
+extern uint8_t *SCRATCH;             /* scratchpad del EE: 16 KB en 0x70000000 */
+extern uint32_t plat_watch_addr;     /* depuracion: avisa de escrituras a esta direccion */
+extern uint32_t plat_watch_size;
+void plat_watch_wr32(uint32_t a, uint32_t v);
 extern int guest_fault;
 extern uint64_t guest_calls;
 extern uint64_t plat_max_calls;
-extern uint64_t r[32], hi, lo, hi1, lo1;
+extern uint64_t r[32], rh[32], hi, lo, hi1, lo1;
 extern uint32_t fpr[32], facc[2], fcr31;
 extern int cc;
 
@@ -52,10 +56,17 @@ void plat_pc(uint32_t pc);
 void plat_stop(void);
 void plat_frame(void);
 
+/* colas DMA (plat/dma.c): flPS2DmaAddQueue acumula y flPS2DmaWait vacia */
+void dma_add_queue(uint32_t entry, uint32_t control);
+void dma_flush(void);
+
 extern uint8_t *HW;
 
 static inline uint8_t *mem_ptr(uint32_t a, uint32_t n)
 {
+    /* Scratchpad del EE y su alias uncached (0xf0000000 = 0x80000000|0x70000000). */
+    if ((a & 0xffffc000u) == 0x70000000u || (a & 0xffffc000u) == 0xf0000000u)
+        return SCRATCH + (a & 0x3fffu);
 #ifdef CVS2_HW_PAGE
     if (a >= 0x10000000u)
         return HW + ((a - 0x10000000u) & (HW_SIZE - 1u));
@@ -109,6 +120,8 @@ static inline void wr16(uint32_t a, uint32_t v)
 }
 static inline void wr32(uint32_t a, uint32_t v)
 {
+    if (plat_watch_addr && a >= plat_watch_addr && a < plat_watch_addr + plat_watch_size)
+        plat_watch_wr32(a, v);
 #ifdef CVS2_GUEST_BSWAP
     v = __builtin_bswap32(v);
 #endif
@@ -120,6 +133,15 @@ static inline void wr64(uint32_t a, uint64_t v)
     v = __builtin_bswap64(v);
 #endif
     memcpy(mem_ptr(a, 8), &v, 8);
+}
+
+/* R5900: los GPR son de 128 bits.  r[] guarda los 64 bajos y rh[] los 64
+   altos; las operaciones de 64 bits extienden el signo al registro completo. */
+static inline void setreg(int n, uint64_t v)
+{
+    if (!n) return;
+    r[n] = v;
+    rh[n] = (uint64_t)((int64_t)v >> 63);
 }
 
 static inline uint64_t gse32(uint32_t v) { return (uint64_t)(int64_t)(int32_t)v; }
