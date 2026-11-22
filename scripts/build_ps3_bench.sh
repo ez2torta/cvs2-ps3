@@ -6,8 +6,8 @@ python3 ps3/emit_c.py --files 100
 # banco VU1: copia vu1.c y usa el microcodigo real del juego (dato del usuario)
 mkdir -p build/vu1bench
 cp upstream/src/vu1.c build/vu1bench/vu1.c
-cp ps3/vu1bench/rt.h ps3/vu1bench/vu1prog.inc ps3/vu1bench/stubs.c build/vu1bench/
-python3 scripts/gen_vu1_code.py
+cp ps3/vu1bench/rt.h ps3/vu1bench/stubs.c build/vu1bench/
+python3 scripts/gen_vu1_code.py   # vu1code.inc + vu1prog.inc (nativo)
 python3 ps3/bench_ps3/mkguest.py
 scripts/dk make -C ps3/bench_ps3 -j"${JOBS:-4}" self
 ls -lh build/ps3_bench/bench.elf build/ps3_bench/EBOOT.BIN

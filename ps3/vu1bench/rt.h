@@ -51,6 +51,7 @@ typedef struct { pv_t *base, *v; u16_ *ix; int i0, i1, cnt, idx, type, tris, tex
 
 struct vu1_stats { int runs, instr, xgkick, badop, bail; };
 extern int gs_skip, gs_native, gs_ge3d, gs_zband, gs_dstale_ok, r13_offmask, r13_dbg;
+extern int gs_debug;
 extern u32_ vu1_mem[0x1000];
 void vu1_init(void);
 void vu1_mpg(int addr, const u32_ *data, int ninstr);
@@ -62,6 +63,7 @@ void vu1_stcol(const u32_ *p);
 int vu1_unpack_words(int cmd, int num);
 void vu1_unpack(int cmd, int imm, int num, const u32_ *data);
 int vu1_top(void);
+void vu1_report(void);
 
 int gs_direct_begin(const u32_ *tag, int n, gsd_t *d);
 void gs_direct_end(gsd_t *d, u32_ last_z, int last_adc, int prev_adc);
