@@ -14,8 +14,10 @@
 #include "plat.h"
 #include "gfx.h"
 #include "pad.h"
+#include "dma.h"
 
 extern uint32_t plat_last_fn;
+extern uint64_t plat_frames;
 extern uint32_t plat_last_pc;
 
 #ifndef CVS2_ROOT
@@ -24,16 +26,38 @@ extern uint32_t plat_last_pc;
 
 static uint8_t scratch_mem[0x4000] __attribute__((aligned(64)));
 static int alarm_ticks;
+/* Cada segundo se comprueba si el juego ha avanzado de frame.  Si lleva
+ * `stall` segundos clavado, se vuelca el perfil (que dice donde esta) y se
+ * sale: asi un cuelgue siempre deja diagnostico. */
 static void on_alarm(int sig)
 {
+    static unsigned long long last_frames = ~0ull;
+    static int stuck, stall = -1;
     (void)sig;
-    { extern void plat_dump(void); extern void plat_prof_dump(void);
-      plat_dump(); plat_prof_dump(); }
-    fprintf(stderr, "\n[alarm %d] fn=%08x pc=%08x ra=%08x gp=%08x sp=%08x calls=%llu\n",
-            alarm_ticks, plat_last_fn, plat_last_pc, (uint32_t)r[31], (uint32_t)r[28], (uint32_t)r[29],
-            (unsigned long long)guest_calls);
-    fflush(stderr);
-    if (++alarm_ticks < 10) alarm(1); else _exit(2);
+    if (stall < 0) { const char *e = getenv("CVS2_STALL"); stall = e ? atoi(e) : 5; }
+    if (plat_frames == last_frames) {
+        if (++stuck >= stall) {
+            extern void plat_dump(void); extern void plat_prof_dump(void);
+            fprintf(stderr, "\n[stall] %d s sin frames fn=%08x pc=%08x ra=%08x sp=%08x calls=%llu\n",
+                    stuck, plat_last_fn, plat_last_pc, (uint32_t)r[31], (uint32_t)r[29],
+                    (unsigned long long)guest_calls);
+            fflush(stderr);
+            { char d[512]; dma_report(d, sizeof d); fprintf(stderr, "%s\n", d); }
+            plat_dump(); plat_prof_dump();
+            _exit(7);
+        }
+    } else {
+        stuck = 0;
+        last_frames = plat_frames;
+    }
+    alarm_ticks++;
+    if (getenv("CVS2_ALARM")) {
+        fprintf(stderr, "[alarm %d] frames=%llu fn=%08x ra=%08x sp=%08x calls=%llu\n",
+                alarm_ticks, (unsigned long long)plat_frames, plat_last_fn, (uint32_t)r[31],
+                (uint32_t)r[29], (unsigned long long)guest_calls);
+        fflush(stderr);
+    }
+    alarm(1);
 }
 
 static uint32_t eld32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }

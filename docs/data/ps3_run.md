@@ -3,9 +3,14 @@
 ## Que lleva el paquete
 
 `build/ps3_bench/cvs2_bench.pkg` (34 819 408 bytes, md5
-`c9594f0a2c850c583ddab37d0a8aa76a`):
+`a8d5131eb72f09294f29931104b8cdad`):
 
 - arranca el juego real con el backend C y `gfx_stub` (no dibuja);
+- **lleva el parche de diagnostico de la transicion** (`scripts/diag_trans.sh`):
+  `flTransSS` recibe el flujo de sprites vacio y su `count=0` hace que el bucle
+  `while (--n)` de 2^32 vueltas.  El parche fuerza `count=1` (la transicion es
+  cosmetica) y es lo que permite llegar a una escena real.  **No es el port**:
+  el build limpio se hace sin `CVS2_DIAG_TRANS`;
 - banco VU1 nativo (interprete vs `vurec`) al principio;
 - **capa CD/DVD y ADXF reales** si los datos están en el USRDIR; si no,
   se comporta exactamente como v13/v14 (stubs);

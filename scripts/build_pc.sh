@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.." || exit 1
 FILES=${FILES:-100}
 TIMEOUT=${TIMEOUT:-20}
 python3 ps3/emit_c.py --files "$FILES"
+# CVS2_DIAG_TRANS=1: parche de diagnostico para saltar la transicion rota
+if [ "$CVS2_DIAG_TRANS" = "1" ]; then sh scripts/diag_trans.sh; fi
 scripts/dk make -C build/emit_c -j4 >/dev/null
 scripts/dk sh -c "gcc -O1 -std=gnu99 -fno-strict-aliasing \
   -Ibuild/emit_c/include -Iinclude \
