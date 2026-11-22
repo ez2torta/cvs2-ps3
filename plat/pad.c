@@ -120,6 +120,12 @@ int pad_hle(const char *name)
         if (getenv("CVS2_PAD_DEBUG") && (k || nread < 8))
             fprintf(stderr, "[pad] #%lu frame=%llu port=%d keys=%04x buf=%08x\n",
                     nread, (unsigned long long)plat_frames, port, k, buf);
+        { static uint32_t lastk = 0xffffffffu;   /* diag: plat_log funciona tambien en PS3 */
+          if (nread < 6 || k != lastk) {
+              if (nread < 400 || k) plat_log("pad: read #%lu frame=%llu port=%d keys=%04x buf=%08x\n",
+                       nread, (unsigned long long)plat_frames, port, k, buf);
+              lastk = k;
+          } }
         nread++;
         if (getenv("CVS2_PAD_DEBUG") && nread == 2000) fprintf(stderr, "[pad] 2000 lecturas\n");
         uint16_t b = (uint16_t)~k;
