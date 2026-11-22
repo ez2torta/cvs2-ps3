@@ -16,6 +16,7 @@
 
 #include "runtime.h"
 #include "plat.h"
+#include "dma.h"
 
 extern uint64_t bench_t0, bench_hz, bench_calls0;
 extern int bench_goal;
@@ -111,6 +112,7 @@ int plat_should_quit(void) { return 0; }
 void plat_request_quit(void) {}
 
 static uint32_t vcount;
+static struct { uint32_t addr, size; int used; } mblocks[16];
 
 void plat_hle_call(const char *name, uint32_t addr)
 {
@@ -140,8 +142,16 @@ void plat_hle_call(const char *name, uint32_t addr)
     if (!strcmp(name, "sceKernelStartThread") || !strcmp(name, "sceKernelWaitThreadEnd") ||
         !strcmp(name, "sceKernelDelayThread") || !strcmp(name, "sceKernelSleepThread")) return;
     if (!strcmp(name, "sceKernelCreateSema") || !strcmp(name, "sceKernelCreateEventFlag")) { setret(1); return; }
-    if (!strcmp(name, "sceKernelAllocPartitionMemory")) { setret(0x200); return; }
-    if (!strcmp(name, "sceKernelGetBlockHeadAddr")) { setret(0x02000000u); return; }
+    if (!strcmp(name, "sceKernelAllocPartitionMemory")) {
+        static int next; int i = (next++) & 15;
+        mblocks[i].addr = 0x04000000u + (uint32_t)i * 0x01000000u;
+        mblocks[i].size = (uint32_t)r[7]; mblocks[i].used = 1;
+        setret(0x200u + (uint32_t)i); return;
+    }
+    if (!strcmp(name, "sceKernelGetBlockHeadAddr")) {
+        int i = (int)((uint32_t)r[4] - 0x200);
+        setret((i >= 0 && i < 16 && mblocks[i].used) ? mblocks[i].addr : 0x04000000u); return;
+    }
     if (!strcmp(name, "sceKernelMaxFreeMemSize")) { setret(32u << 20); return; }
     if (!strcmp(name, "sceKernelTotalFreeMemSize")) { setret(40u << 20); return; }
     if (!strcmp(name, "sceKernelGetThreadStackFreeSize")) { setret(0x20000); return; }
@@ -159,6 +169,10 @@ void plat_hle_call(const char *name, uint32_t addr)
     if (!strcmp(name, "ADXF_OpenAfs") || !strcmp(name, "ADXF_Open")) { setret(0x00551000u); return; }
     if (!strncmp(name, "ADXT_", 5) || !strncmp(name, "ADXF_", 5)) return;
 
+    if (!strcmp(name, "sceDmaReset")) { setret(0); return; }
+    if (!strcmp(name, "sceDmaGetChan")) { setret(dma_get_chan((int)r[4])); return; }
+    if (!strcmp(name, "sceDmaSend")) { dma_send((uint32_t)r[4], (uint32_t)r[5]); setret(0); return; }
+    if (!strcmp(name, "sceDmaSync")) { setret(0); return; }
     if (!strncmp(name, "sceDma", 6) || !strncmp(name, "sceVif", 6) ||
         !strncmp(name, "sceGif", 6) || !strncmp(name, "sceGs", 5) ||
         !strncmp(name, "sceGe", 5) || !strncmp(name, "sceMc", 5) ||

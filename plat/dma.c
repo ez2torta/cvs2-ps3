@@ -12,6 +12,7 @@
 
 #include "runtime.h"
 #include "dma.h"
+#include "plat.h"
 
 #define SCRATCH_BASE 0x70000000u
 #define SCRATCH_SIZE 0x00004000u
@@ -119,7 +120,7 @@ static void vif_word(uint32_t w)
     case 0x31: vif.left = 4; vif.bufn = 0; break;
     case 0x4a: vif.left = (vif.num ? vif.num : 256) * 2; vif.bufn = 0; break;
     case 0x50:
-    case 0x51: vif.left = (vif.imm ? vif.imm : 65536) * 4; vif.bufn = 0; break;
+    case 0x51: vif.left = (vif.imm ? vif.imm : 65536) * 4; if (vif.left > 262144) vif.left = 262144; vif.bufn = 0; break;
     case 0x14:
     case 0x15:
     case 0x17: dma_stat.vif_mscal++; break;
@@ -193,7 +194,9 @@ static void dma_walk(int ch, uint32_t tag, int tte)
     }
     uint32_t stack[8];
     int sp = 0;
-    for (int guard = 0; guard < 100000; guard++) {
+    uint32_t fed = 0;
+    static int walkdbg;
+    for (int guard = 0; guard < 4096; guard++) {
         uint32_t t0 = rd32(addr), t1 = rd32(addr + 4);
         /* El frontend reubica la scratchpad en 0x0001xxxx; el runtime de PSP
            reconstruye la etiqueta original (0x7xxxxxxx) con esta regla. */
@@ -214,8 +217,21 @@ static void dma_walk(int ch, uint32_t tag, int tte)
         case 6: next = sp ? stack[--sp] : 0; end = !sp; break;
         case 7: end = 1; break;
         }
+        if (walkdbg < 40) {
+            char b[160];
+            snprintf(b, sizeof b, "walk[%d] a=%08x t0=%08x t1=%08x qwc=%u id=%d next=%08x",
+                     walkdbg, addr, t0, t1, qwc, id, next);
+#ifndef __PPU__
+            fprintf(stderr, "%s\n", b);
+#else
+            plat_status(b);
+#endif
+            walkdbg++;
+        }
         dma_stat.tags[ch]++;
         dma_stat.bytes[ch] += qwc * 16u;
+        fed += qwc * 16u + 16u;
+        if (fed > (1u << 20)) { dma_stat.bad_tags++; break; }
 
         if (data >= GUEST_SIZE) { dma_stat.bad_tags++; break; }
         if (ch == 1) {
@@ -258,16 +274,22 @@ void dma_flush(void)
     for (int i = 0; i < npend; i++) {
         uint32_t e = pend[i], ea = e & 0x0fffffffu;
         if ((e >> 28) == 2) ea = rd32(ea);      /* registro de material -> cadena */
-        if (getenv("CVS2_DMA_DEBUG") && dbg < 6) {
+        if (dbg < 8) {
             uint32_t a = dma_map(ea);
-            fprintf(stderr, "[dma] flush entry=%08x -> %08x words:", pend[i], a);
-            for (int k = 0; k < 8; k++) fprintf(stderr, " %08x", rd32(a + (uint32_t)k * 4u));
-            fprintf(stderr, "\n");
+            char b[200];
+            snprintf(b, sizeof b, "dma[%d] entry=%08x ea=%08x w=%08x %08x %08x %08x %08x %08x %08x %08x",
+                     dbg, e, ea, rd32(a), rd32(a+4), rd32(a+8), rd32(a+12),
+                     rd32(a+16), rd32(a+20), rd32(a+24), rd32(a+28));
+            plat_status(b);
+#ifndef __PPU__
+            fprintf(stderr, "%s\n", b);
+#endif
             dbg++;
         }
         dma_stat.sends[1]++;
         dma_walk(1, ea, 1);
     }
+    { static int nf; if (nf < 4) { char b[80]; snprintf(b, sizeof b, "flush-end n=%d", npend); plat_status(b); nf++; } }
     npend = 0;
 }
 

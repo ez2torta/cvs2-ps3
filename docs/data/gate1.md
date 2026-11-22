@@ -93,12 +93,15 @@ frames=300 calls=242097 calls_frame=786.8 total_us=480673 us_frame=1602.2 ms_fra
 
 | Medida | Umbral | Resultado |
 |---|---|---|
-| Lógica del juego por frame | < 8 ms | **1,602 ms: PASA** |
+| Lógica del juego por frame | < 8 ms | **2,497 ms con DMA real: PASA** |
 | VU1 + GS por frame | < 6 ms | **VU1 interprete PPU: 214,7 ns/instr**; 6 ms = ~27 900 instr/frame, insuficiente |
 | Frame completo | < 16,6 ms con 2 ms de margen | pendiente de VU1/GS |
 
-Margen: con el presupuesto de 16,6 ms quedan **14,998 ms**; si VU1+GS costara los 6 ms del
-umbral, el frame saldría en **7,6 ms**. La lógica deja mucho margen.
+Margen: con el presupuesto de 16,6 ms quedan **14,1 ms**; si VU1+GS costara los 6 ms del
+umbral, el frame saldría en **8,5 ms**. La lógica deja margen.
+
+La media de 2,497 ms es con el camino DMA/VIF/GIF real (v13); la v7 daba 1,602 ms
+porque `sceDmaSend`/`flPS2DmaWait` eran stubs. Ver `docs/data/gate1_result.txt`.
 
 Con este dato, el **backend C es viable** y no hay urgencia de pasar a PPC64 (ADR 0002); se
 revisa si VU1/GS o el backend RSX consumen el margen.

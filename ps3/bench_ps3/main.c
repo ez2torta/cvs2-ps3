@@ -55,7 +55,8 @@ int main(int argc, char **argv)
     memset(M, 0, GUEST_RAM);
     memset(HW, 0, HW_SIZE);
     /* GS CSR real (0x12001000) -> offset 0x1000 de la pagina de hardware */
-    wr64(0x12001000u, 8);
+    wr64(0x12001000u, 8);       /* GS CSR real del EE */
+    wr64(0x041a1000u, 8);       /* pagina GS falsa que consulta el juego (bit 3 idle) */
     plat_status("hw-seeded");
 
     size_t n = (size_t)(guest_image_end - guest_image_start);

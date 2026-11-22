@@ -466,11 +466,11 @@ void plat_unimpl(uint32_t addr)
      * En x86 se resuelven con la libc del host sobre la memoria del guest. */
     switch (addr) {
     case 0x1043f8: {                       /* sbrk */
-        static uint32_t brk = 0x06000000u;
+        static uint32_t brk = 0x00600000u;
         uint32_t old = brk;
         uint32_t inc = (uint32_t)r[4];
         brk = (brk + inc + 7u) & ~7u;
-        if (brk > 0x08000000u) setret((uint32_t)-1); else setret(old);
+        if (brk > 0x03d00000u) setret((uint32_t)-1); else setret(old);
         return;
     }
     case 0x118e18: {                       /* memchr */

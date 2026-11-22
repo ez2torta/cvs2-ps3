@@ -15,7 +15,7 @@ Upstream: cvs2src r16 (`2939829`), fijado en `upstream/`. Baseline de PSP en `ba
 | 1.5 Backend C de validacion | **en curso** | `ps3/backend_c.py` (+ `tests/ref/c_runtime.h`, `tests/difftest.py`): subconjunto entero, LQ/SQ de 128 bits, 100 funciones x 1000 estados, 0 fallos |
 | 1.6 Emision completa en C y x86 | **hecho** | `ps3/emit_c.py`: 13 105 funciones, 1 831 513 lineas, 100 archivos; compila y enlaza en 63 s (`docs/data/emit_c.md`) |
 | 1.7 Capa `plat_*` y runtime en PC | **en curso: arranque con AFS y DMA** | `plat/pc/`, `plat/dma.c`, `plat/adxf.c`; 17 941 frames en 12 s, AFS00..03 reales, colas VIF1/GIF recorridas (`docs/data/phase1_fixes.md`) |
-| 1.8 Compuerta de viabilidad | **lógica PASA; VU1/GS pendiente** | 1,602 ms/frame en PS3 real (umbral 8 ms), 300 frames, 0 fallos; `docs/data/gate1.md` |
+| 1.8 Compuerta de viabilidad | **lógica PASA (2,497 ms con DMA); VU1 interprete PPU no viable** | v13: 300 frames, 0 fallos; `docs/data/gate1.md` |
 
 ## Numeros medidos
 
