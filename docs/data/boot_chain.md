@@ -203,9 +203,26 @@ Ahora el juego se queda dentro de `flTransSS` (`0x1219d0`) llamando a
 **sólo** `check_cache`, así que el bucle está dentro de `flTransSS` (que asigna
 páginas de textura/sprite con dos bucles acotados: `< 257` y `< 1025`).
 
-Hipótesis: el contador del bucle o el valor de retorno de `check_cache`
-(`0x80000000` = fallo) no avanzan, así que el bucle no sale.  Siguiente paso:
-volcar los argumentos y el contador del bucle en el frame donde se dispara.
+Trazando la llamada (`CVS2_TRACE_FN=122d70`) se ve que **siempre** recibe los
+mismos argumentos:
+
+```
+[trace] fn=00122d70 a0=1452620 a1=100 a2=0 ra=00121cd8 sp=09effa70
+```
+
+El bucle está entre `0x121b98` y `0x122754` (`goto L00121b98` en 0x122754) y su
+contador es un local en `sp+272` que se decrementa una vez por vuelta:
+
+```
+L0012271c: r2 = *(u32*)(sp+272); r2--; *(u32*)(sp+272) = r2;
+L00122728: if (r2 != 0) { r21 += 8; goto L00121b98; }
+```
+
+Es decir: `flTransSS` está recorriendo una lista de sprites cuya longitud sale
+enorme (o negativa), así que "termina" en la práctica nunca.  Siguiente paso:
+ver de dónde sale `*(u32*)(sp+272)` (probablemente el número de comandos de
+sprite que el juego acaba de generar) y si depende de VU1/VU0 o de un contador
+que nuestra capa DMA no actualiza.
 
 ## Herramientas de diagnostico anadidas
 

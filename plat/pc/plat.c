@@ -562,8 +562,11 @@ void plat_check_sp(uint32_t addr)
       if (prof_on) prof_add(addr);
     }
     { static uint32_t trace_fn; static int inited;
-      if (!inited) { const char *t = getenv("CVS2_TRACE_FN"); trace_fn = t ? (uint32_t)strtoul(t, 0, 16) : 0; inited = 1; }
-      if (trace_fn && addr == trace_fn)
+      static long trace_max = -1;
+      if (!inited) { const char *t = getenv("CVS2_TRACE_FN"); trace_fn = t ? (uint32_t)strtoul(t, 0, 16) : 0;
+                     t = getenv("CVS2_TRACE_MAX"); trace_max = t ? atol(t) : 40; inited = 1; }
+      static long trace_n;
+      if (trace_fn && addr == trace_fn && trace_n++ < trace_max)
           fprintf(stderr, "[trace] fn=%08x a0=%llx a1=%llx a2=%llx a3=%llx ra=%08x sp=%08x\n",
                   addr, (unsigned long long)r[4], (unsigned long long)r[5],
                   (unsigned long long)r[6], (unsigned long long)r[7], (uint32_t)r[31], (uint32_t)r[29]);
