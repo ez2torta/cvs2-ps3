@@ -115,11 +115,13 @@ static inline void wr16(uint32_t a, uint32_t v)
 {
     if (plat_watch_addr && a >= plat_watch_addr && a < plat_watch_addr + plat_watch_size)
         plat_watch_wr32(a, v & 0xffffu);
-    v &= 0xffffu;
+    /* OJO: v es uint32_t; en big-endian memcpy(&v, 2) copiaria la mitad ALTA
+     * (siempre 0).  Se usa un uint16_t para que funcione en ambos ordenes. */
+    uint16_t w = (uint16_t)(v & 0xffffu);
 #ifdef CVS2_GUEST_BSWAP
-    v = (uint16_t)((v >> 8) | (v << 8));
+    w = (uint16_t)((w >> 8) | (w << 8));
 #endif
-    memcpy(mem_ptr(a, 2), &v, 2);
+    memcpy(mem_ptr(a, 2), &w, 2);
 }
 static inline void wr32(uint32_t a, uint32_t v)
 {
