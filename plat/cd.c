@@ -68,7 +68,8 @@ void cd_open(void)
     int i;
     if (iso_state) return;
     iso_state = -1;
-    { const char *p = getenv("CVS2_ISO"); if (p && *p) iso = fopen(p, "rb"); }
+    { const char *p = plat_cd_image(); if (p && *p) iso = fopen(p, "rb"); }
+    { const char *p = getenv("CVS2_ISO"); if (!iso && p && *p) iso = fopen(p, "rb"); }
     for (i = 0; !iso && defs[i]; i++) iso = fopen(defs[i], "rb");
     if (!iso) { plat_log("cd: sin imagen ISO (define CVS2_ISO)\n"); return; }
     if (fseek(iso, 16L * SECTOR, SEEK_SET) != 0 ||
@@ -84,6 +85,8 @@ void cd_open(void)
     iso_state = 1;
     plat_log("cd: ISO9660 abierta, raiz lba=%u len=%u\n", root_lba, root_len);
 }
+
+int cd_is_open(void) { return iso != NULL; }
 
 void cd_close(void)
 {

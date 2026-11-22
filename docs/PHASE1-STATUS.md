@@ -84,7 +84,13 @@ Se documento la maquina de estados y se desbloquearon dos pasos del arranque
   longitud negativa; **las 54 lecturas del arranque devolvian 0 bytes**.  Ahora
   devuelven todo, y como consecuencia **VU1 se ejecuta**: `mpg=1893/422024w
   mscal=34130`, ~53 `MSCAL`/frame entre los frames 62 y 700.
-- **Bloqueo actual**: descenso monotono de la pila del guest (`sqrt` /
-  `__ieee754_sqrt`) que desborda en el frame ~2 221.
+- **Bug del emisor corregido**: un `jal` a la propia funcion (recursion, p. ej.
+  `plInitPostureHierarchy`) se emitia como `goto` al inicio, reejecutando el
+  prologo y perdiendo `$sp` en cada nivel.  Ahora se emite `guest_call(self)`.
+  El difftest 1.5 sigue 100/100.
+- **Efecto**: sin desborde de pila, frames 2 221 -> 3 121+, y VU1 sube a
+  `mscal=300555`, `mpg=34594/7520194w`.
+- **Bloqueo actual**: bucle en `flTransSS` llamando a `check_cache` ~14,5 M/s.
+- **PS3**: v16 incluye ADXF + CD/DVD reales (ver `docs/data/ps3_run.md`).
 - **Diagnostico**: `CVS2_PROF`, `CVS2_DUMP`, `CVS2_PAD_CHAIN`, `CVS2_MC`,
   `CVS2_ISO`.

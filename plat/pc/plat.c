@@ -114,6 +114,8 @@ static void map_path(const char *in, char *out, size_t n)
         snprintf(out, n, "%s/upstream/fs/%s", CVS2_ROOT, b);
 }
 
+const char *plat_cd_image(void) { return getenv("CVS2_ISO"); }
+
 plat_file *plat_file_open(const char *path, int write)
 {
     char p[600];
@@ -376,8 +378,9 @@ void plat_ret_pc(uint32_t pc) { last_ret_pc = pc; }
 
 void plat_leak(uint32_t addr, uint64_t before, uint64_t after)
 {
-    static int n;
-    if (n++ < 20)
+    static long n, limit = -1;
+    if (limit < 0) { const char *e = getenv("CVS2_LEAK"); limit = e ? atol(e) : 20; }
+    if (n++ < limit)
         fprintf(stderr, "[leak] %08x sp %08llx -> %08llx (delta %lld) ra=%08x\n",
                 addr, (unsigned long long)before, (unsigned long long)after,
                 (long long)(after - before), last_ret_pc);
@@ -480,6 +483,26 @@ void plat_deep(uint32_t addr, int depth)
     _exit(6);
 }
 
+/* Anillo con las ultimas entradas de funcion: al acercarse el desbordamiento
+ * de pila se vuelca para ver el ciclo de recursion (CVS2_SP_TRACE=1). */
+#define SPR_N 64
+static uint32_t spr_buf[SPR_N];
+static uint64_t spr_sp[SPR_N];
+static unsigned spr_pos;
+static int spr_dumped;
+
+static void spr_dump(void)
+{
+    unsigned i;
+    fprintf(stderr, "\n[sp-trace] ultimas %d entradas (de la mas vieja a la mas nueva):\n", SPR_N);
+    for (i = 0; i < SPR_N; i++) {
+        unsigned k = (spr_pos + i) & (SPR_N - 1);
+        fprintf(stderr, "  %08x sp=%08llx\n", spr_buf[k], (unsigned long long)spr_sp[k]);
+    }
+    fprintf(stderr, "\n");
+    fflush(stderr);
+}
+
 void plat_sp_note(uint32_t pc, uint64_t sp)
 {
     static uint64_t minsp = 0x09f00000ull;
@@ -491,6 +514,7 @@ void plat_sp_note(uint32_t pc, uint64_t sp)
             minsp = sp;
         }
     }
+    if (!spr_dumped && sp < 0x08a00000ull) { spr_dumped = 1; spr_dump(); }
     if (sp < 0x08000000ull || sp > 0x0a000000ull) {
         fprintf(stderr, "\n[sp-write] pc=%08x sp=%08llx ra=%08x\n", pc,
                 (unsigned long long)sp, (uint32_t)r[31]);
@@ -529,6 +553,10 @@ void plat_prof_dump(void)
 void plat_check_sp(uint32_t addr)
 {
     plat_last_fn = addr;
+    { static int on = -1;
+      if (on < 0) on = getenv("CVS2_SP_TRACE") != NULL;
+      if (on) { unsigned k = spr_pos & (SPR_N - 1); spr_buf[k] = addr; spr_sp[k] = r[29]; spr_pos++; }
+    }
     { static int prof_on = -1;
       if (prof_on < 0) prof_on = getenv("CVS2_PROF") != NULL;
       if (prof_on) prof_add(addr);

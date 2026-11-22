@@ -435,7 +435,14 @@ def emit_function(f, name='run', static=True, fallthrough=0):
                 out.append('setreg(31, %s);' % _u(i.a + 8))
             _sp_note(dlines, d)
             out += dlines
-            if f.a <= i.tgt <= f.end and i.tgt != f.end:
+            if i.k == 'JAL' and i.tgt == f.a:
+                # `jal` a la propia funcion = llamada recursiva (p. ej. el
+                # recorrido de un arbol).  Un `goto` reejecutaria el prologo y
+                # dejaria $sp sin restaurar: se emite una llamada real y se
+                # sigue en $ra.
+                out.append('guest_call(%s);' % _u(i.tgt))
+                out.append('goto L%08x;' % (i.a + 8))
+            elif f.a <= i.tgt <= f.end and i.tgt != f.end:
                 # llamada/salto local (el retorno por $ra no se modela)
                 out.append('goto L%08x;' % i.tgt)
             else:

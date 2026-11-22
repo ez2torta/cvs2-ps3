@@ -37,6 +37,12 @@ static adxf_t fh[MAXFH];
 
 static inline void ret(uint32_t v) { r[2] = v; }
 
+int adxf_has_data(void)
+{
+    for (int i = 0; i < MAXPT; i++) if (parts[i].tab && parts[i].count) return 1;
+    return 0;
+}
+
 static uint32_t le32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);

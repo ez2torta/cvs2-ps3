@@ -16,6 +16,8 @@
 
 #include "runtime.h"
 #include "plat.h"
+#include "adxf.h"
+#include "cd.h"
 #include "dma.h"
 
 extern uint64_t bench_t0, bench_hz, bench_calls0;
@@ -108,6 +110,71 @@ void plat_sleep_us(uint64_t us) { (void)us; }
 void *plat_mem_alloc(size_t n) { return malloc(n); }
 void plat_mem_free(void *p) { free(p); }
 size_t plat_mem_available(void) { return 64u << 20; }
+
+/* --- ficheros ---------------------------------------------------------
+ * Los datos del usuario viven en el USRDIR del paquete:
+ *   <root>/PS2/AFS0?.AFS   y   <root>/PS2/disc.iso
+ * Se prueban tres rutas: la indicada tal cual, <root>/<path> y
+ * <root>/PS2/<nombre base>.  Sin datos devuelve NULL y el benchmark sigue
+ * con los stubs de siempre.
+ */
+struct plat_file { FILE *f; };
+static char data_root[160];
+
+static const char *ps3_root(void)
+{
+    if (!data_root[0])
+        snprintf(data_root, sizeof data_root, "%s", "/dev_hdd0/game/CVS2BEN01/USRDIR");
+    return data_root;
+}
+
+const char *plat_cd_image(void)
+{
+    static char p[200];
+    if (!p[0]) snprintf(p, sizeof p, "%s/PS2/disc.iso", ps3_root());
+    return p;
+}
+
+plat_file *plat_file_open(const char *path, int write)
+{
+    char p[320];
+    const char *mode = write ? "wb" : "rb";
+    const char *b;
+    FILE *f;
+    if (!path || !*path) return NULL;
+    f = fopen(path, mode);
+    if (!f) { snprintf(p, sizeof p, "%s/%s", ps3_root(), path); f = fopen(p, mode); }
+    if (!f) {
+        b = strrchr(path, '/');
+        b = b ? b + 1 : path;
+        snprintf(p, sizeof p, "%s/PS2/%s", ps3_root(), b);
+        f = fopen(p, mode);
+    }
+    if (!f) return NULL;
+    plat_file *pf = (plat_file *)malloc(sizeof *pf);
+    if (!pf) { fclose(f); return NULL; }
+    pf->f = f;
+    return pf;
+}
+int plat_file_read(plat_file *f, void *buf, int n) { return f ? (int)fread(buf, 1, (size_t)n, f->f) : -1; }
+int plat_file_write(plat_file *f, const void *buf, int n) { return f ? (int)fwrite(buf, 1, (size_t)n, f->f) : -1; }
+long plat_file_seek(plat_file *f, long off, int whence)
+{
+    if (!f) return -1;
+    return fseek(f->f, off, whence) == 0 ? ftell(f->f) : -1;
+}
+long plat_file_size(plat_file *f)
+{
+    long cur, end;
+    if (!f) return -1;
+    cur = ftell(f->f);
+    fseek(f->f, 0, SEEK_END);
+    end = ftell(f->f);
+    fseek(f->f, cur, SEEK_SET);
+    return end;
+}
+void plat_file_close(plat_file *f) { if (f) { fclose(f->f); free(f); } }
+
 int plat_should_quit(void) { return 0; }
 void plat_request_quit(void) {}
 
@@ -162,7 +229,27 @@ void plat_hle_call(const char *name, uint32_t addr)
     if (!strcmp(name, "sceSifRebootIop") || !strcmp(name, "sceSifSyncIop") ||
         !strcmp(name, "sceSifLoadModule") || !strcmp(name, "sceSifLoadModuleBuffer") ||
         !strcmp(name, "sceSifLoadStartModule")) { setret(1); return; }
-    if (!strncmp(name, "sceSif", 6) || !strncmp(name, "sceCd", 5)) return;
+    if (!strncmp(name, "sceSif", 6)) return;
+
+    /* Con datos del usuario presentes se usan las capas reales; si no, se
+     * mantiene el comportamiento de stub de v13/v14. */
+    if (adxf_has_data()) {
+        if (cd_is_open() && cd_hle(name)) return;
+        if (!strncmp(name, "sceMc", 5)) {
+            if (!strcmp(name, "sceMcInit") || !strcmp(name, "sceMcEnd")) { setret(0); return; }
+            if (!strcmp(name, "sceMcSync")) {
+                uint32_t pr = (uint32_t)r[6];
+                if (pr) wr32(pr, 0xffffffffu);      /* sin tarjeta */
+                setret(1);
+                return;
+            }
+            if (!strcmp(name, "sceMcGetInfo")) { setret(0xffffffffu); return; }
+            setret(0xffffffffu);
+            return;
+        }
+        if (adxf_hle(name)) return;
+    }
+    if (!strncmp(name, "sceCd", 5)) return;
 
     if (!strcmp(name, "ADXT_Create")) { setret(0x00550000u); return; }
     if (!strcmp(name, "ADXF_GetPtStat") || !strcmp(name, "ADXF_GetStat")) { setret(3); return; }
@@ -175,7 +262,7 @@ void plat_hle_call(const char *name, uint32_t addr)
     if (!strcmp(name, "sceDmaSync")) { setret(0); return; }
     if (!strncmp(name, "sceDma", 6) || !strncmp(name, "sceVif", 6) ||
         !strncmp(name, "sceGif", 6) || !strncmp(name, "sceGs", 5) ||
-        !strncmp(name, "sceGe", 5) || !strncmp(name, "sceMc", 5) ||
+        !strncmp(name, "sceGe", 5) ||
         !strncmp(name, "scePad", 6) || !strncmp(name, "sceCtrl", 7) ||
         !strncmp(name, "sceAudio", 8) || !strncmp(name, "sceRtc", 6) ||
         !strncmp(name, "sceIO", 5) || !strncmp(name, "sceIo", 5)) return;
@@ -291,6 +378,10 @@ static void report_and_exit(void)
              (unsigned long long)plat_frames, (unsigned long long)guest_calls, cpf,
              total_us, per_us, per_us / 1000.0, guest_fault);
     plat_status(b);
+    { char d[512]; dma_report(d, sizeof d); plat_status(d); }
+    { char e[128];
+      snprintf(e, sizeof e, "data adxf=%d cd=%d", adxf_has_data(), cd_is_open());
+      plat_status(e); }
     sysProcessExit(0);
 }
 

@@ -43,6 +43,10 @@ long       plat_file_seek(plat_file *f, long off, int whence);
 long       plat_file_size(plat_file *f);
 void       plat_file_close(plat_file *f);
 
+/* Ruta de la imagen ISO del disco, o NULL si la plataforma no la define.
+   La usa la capa CD/DVD (plat/cd.c) antes de sus rutas por defecto. */
+const char *plat_cd_image(void);
+
 /* --- hilos / semaforos --------------------------------------------------- */
 typedef int plat_thread;
 typedef int plat_sema;

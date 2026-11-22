@@ -16,6 +16,7 @@ extern "C" {
 int cd_hle(const char *name);
 
 /* Abre/cierra la imagen (se abre sola en la primera llamada). */
+int  cd_is_open(void);
 void cd_open(void);
 void cd_close(void);
 

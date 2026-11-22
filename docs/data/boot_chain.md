@@ -8,8 +8,8 @@ llegar a una partida 3D para poder medir VU1/GS reales.
 Con la capa CD/DVD sobre la ISO del usuario, el HLE de tarjeta de memoria y el
 arreglo de `ADXF_ReadNw`, el juego **sale** de la comprobacion de tarjeta
 (estado 1), entra en el estado 2, carga datos reales del disco y **llega a
-ejecutar VU1** (`mscal=34130`), algo que antes no ocurria nunca.  Ahora mismo
-revienta la pila del guest en el frame ~2 221.
+ejecutar VU1** (`mscal=300555`), algo que antes no ocurria nunca.  Ahora mismo
+se queda en un bucle de `flTransSS`/`check_cache` a partir del frame ~3 121.
 
 ## El `work` principal
 
@@ -165,38 +165,47 @@ Es decir, 1 893 subidas de microcodigo (422 024 palabras, ~844 KB) y 34 130
 `MSCAL` entre los frames ~62 y ~700 (unas 53 llamadas a VU1 por frame).  El
 juego llega a la escena 3D; antes de este arreglo no ejecutaba VU1 nunca.
 
-## Bloqueo actual: descenso de pila hasta desbordar
+## Bug del emisor: `jal` a la propia funcion (recursion) [corregido]
 
-Tras ~2 221 frames la pila del guest baja de `0x08000000` y el runtime aborta
-(`[sp-write]`).  En el log el `pc` es siempre `__ieee754_sqrt` (`0x110b08`)
-llamado desde `sqrt` (`0x114f88`), y `sp` baja de forma monotona ~31 MB.
+El desbordamiento de pila no era del juego: era `ps3/backend_c.py`.
 
-El perfil (`CVS2_PROF=1`) lo aclara: no es recursion, es un **bucle caliente**.
-
-```
-  3241725  __unpack_d
-  1080575  00114f60   sqrt          (1,08 M llamadas en ~1 s)
-  1080575  fptodp
-  1080575  dptofp
-  1080575  dpcmp
-  1080575  __ieee754_sqrt
-  1080575  isnan
-  1080575  __unpack_f
-   360192  plmatInit
-   360191  plmatMul
+```mips
+0x137da0: jal 0x137d60      ; plInitPostureHierarchy se llama a si misma
 ```
 
-Las 5 llamadas a `sqrt` del binario estan en `atan2`, `PADRead_for_PS2` y
-**`plmatInvert`** (3 sitios).  `plmatInvert` a 360 k/s significa ~14 000
-iteraciones por frame: el juego se queda dentro de un solo frame calculando
-inversas de matriz con `sqrt` (que ademas pasa por el paquete `double` de
-GCC 2.95: `fptodp/dptofp/dpcmp/isnan` en cada llamada) y la pila se va
-corriendo ~14 bytes por iteracion hasta desbordar.
+El backend traducia cualquier `J/JAL` cuyo destino cae dentro de la misma
+funcion a `goto L<tgt>`.  Para un salto es correcto, pero para un `jal` a la
+**propia entrada** es una llamada recursiva: el `goto` reejecuta el prólogo
+(`addiu sp, sp, -0x30`) sin restaurar `$sp` ni volver por `$ra`.
 
-Hipotesis: la matriz que invierte contiene `NaN`/`Inf` (o el determinante es 0)
-porque algun calculo previo -probablemente FPU/VU0- sale mal, y el bucle no
-converge.  Siguiente paso: volcar la matriz de entrada de `plmatInvert` en el
-frame donde se dispara (`CVS2_DUMP_FRAME`) y comparar con la PSP.
+Efecto medido: `plInitPostureHierarchy` recorría el árbol de huesos del modelo
+perdiendo 0x30 (48) bytes de pila por nivel; `plat_leak` lo detectaba
+(`00137d60 delta -48`) pero sólo hay 125 anomalías porque la función no llegaba
+a retornar.  Al final, `sp` bajaba de `0x08000000` y el runtime abortaba en el
+frame ~2 221.
+
+Corregido: si el `jal` apunta a `f.a` se emite `guest_call(f.a)` y se sigue en
+`$ra` (`goto L<jal+8>`).  El difftest 1.5 sigue en 100/100.
+
+### Efecto del arreglo
+
+| | antes | después |
+|---|---|---|
+| frames | 2 221 (desborde) | 3 121+ (sin desborde) |
+| pila | bajaba ~31 MB | estable (`sp=09effa70`) |
+| `mscal` | 34 130 | **300 555** |
+| `mpg` | 1 893 / 422 024 w | **34 594 / 7 520 194 w** |
+
+## Bloqueo actual: `flTransSS` / `check_cache`
+
+Ahora el juego se queda dentro de `flTransSS` (`0x1219d0`) llamando a
+`check_cache` (`0x122d70`) ~14,5 M de veces por segundo.  El perfil muestra
+**sólo** `check_cache`, así que el bucle está dentro de `flTransSS` (que asigna
+páginas de textura/sprite con dos bucles acotados: `< 257` y `< 1025`).
+
+Hipótesis: el contador del bucle o el valor de retorno de `check_cache`
+(`0x80000000` = fallo) no avanzan, así que el bucle no sale.  Siguiente paso:
+volcar los argumentos y el contador del bucle en el frame donde se dispara.
 
 ## Herramientas de diagnostico anadidas
 
