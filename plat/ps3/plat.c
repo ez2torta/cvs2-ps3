@@ -489,6 +489,16 @@ void plat_frame(void)
         bench_calls0 = guest_calls;
     }
     plat_frames++;
+    { /* diag: cadena del mando dentro del guest (como CVS2_PAD_CHAIN en PC) */
+      static uint32_t pad_prev; static int npad;
+      uint32_t pad_now = rd32(0x54abd8u);
+      if (npad < 60 && ((plat_frames % 100) == 0 || pad_now != pad_prev)) {
+          npad++;
+          plat_log("pad2 f=%llu raw=%08x %08x src0=%08x tab0=%08x k0=%04x h0=%04x",
+                   (unsigned long long)plat_frames, rd32(0x45f850u), rd32(0x45f854u),
+                   rd32(0x45f6e8u), pad_now, rd16(0x49d5d0u), rd16(0x49d5d0u + 4));
+      }
+      pad_prev = pad_now; }
     if (plat_frames == 1 || plat_frames == 5 || plat_frames == 10)
         plat_status("frame-progress");
     { static uint64_t fprev; static uint32_t mprev, uprev, sprev;
