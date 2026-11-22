@@ -74,9 +74,9 @@ int main(int argc, char **argv)
     cc = 0;
 
     r[28] = 0x003f7c70u;          /* $gp del guest */
-    r[29] = 0x03f00000u;          /* pila dentro de los 64 MB */
+    r[29] = 0x07f00000u;          /* pila dentro de los 128 MB */
     const char *arg0 = "cdrom0:\\SLUS_202.46;1";
-    uint32_t as = 0x03e00000u, ap = 0x03e01000u;
+    uint32_t as = 0x07e00000u, ap = 0x07e01000u;
     strcpy((char *)M + as, arg0);
     wr32(ap, as);
     wr32(ap + 4, 0);

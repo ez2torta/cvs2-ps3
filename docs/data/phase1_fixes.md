@@ -69,6 +69,18 @@ sobre `plat_file_*`, como `upstream/src/adxf.c`. El arranque x86 abre
 `scripts/dk` ahora pasa las variables `CVS2_*` al contenedor y monta los
 directorios de los AFS enlazados fuera del repo.
 
+## 5. La PS3 necesitaba 128 MB de RAM de guest (v10)
+
+Con la cola DMA ya procesada, la v9 se quedaba en el frame 1 dentro de
+`flPS2DmaWait`. El juego coloca su pool de memoria en `0x06a00040` (106 MB) y
+los buffers temporales llegan hasta ~`0x076fa040` (119 MB). El benchmark de
+PS3 solo reservaba 64 MB (`GUEST_RAM=0x04000000`), asi que esas direcciones
+caian fuera de la RAM y el recorrido de la cadena leia basura.
+
+- `ps3/bench_ps3/Makefile`: `GUEST_RAM=0x08000000` (128 MB).
+- Pila del guest en `0x07f00000` y argv en `0x07e00000`.
+- La logica del juego no cambia; solo se le da la memoria que ya usaba en x86.
+
 ## Pendiente
 
 - El bucle actual no llega a una partida: falta entrada/IOP real (pad por SIF)

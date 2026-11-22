@@ -18,7 +18,7 @@ CFLAGS := -O2 -mcpu=cell -mhard-float -mno-altivec -fno-strict-aliasing \
           -Wno-unused-but-set-variable -Wno-missing-field-initializers \
           -I$(ROOT) -I$(ROOT)/build/emit_c/include -I$(PS3DEV)/ppu/include -I$(PS3DEV)/portlibs/ppu/include -I$(ROOT)/include \
           -I$(ROOT)/plat/ps3 -I$(ROOT)/ps3/bench_ps3 -I$(ROOT)/ps3/vu1bench -I$(ROOT)/build/vu1bench \
-          -DCVS2_HW_PAGE -DGUEST_RAM=0x04000000u -DHW_SIZE=0x200000u
+          -DCVS2_HW_PAGE -DGUEST_RAM=0x08000000u -DHW_SIZE=0x200000u
 LDFLAGS := -Wl,--no-multi-toc -L$(PS3DEV)/ppu/lib
 LIBS := -lsysmodule -lsysutil -lrt -lm
 

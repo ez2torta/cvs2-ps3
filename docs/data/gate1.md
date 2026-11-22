@@ -50,6 +50,10 @@ argumentos, para diagnosticar bucles de inicializacion.
 La v7 devuelve un handle no nulo en `ADXF_OpenAfs`/`ADXF_Open` (sin eso `LoadBin`
 reintentaba AFS para siempre).
 
+La v9 procesa las colas DMA reales. En PS3 se quedaba en `flPS2DmaWait` porque
+el pool del juego vive en `0x06a00040` y el benchmark solo tenia 64 MB: la v10
+sube la RAM de guest a 128 MB (`GUEST_RAM=0x08000000`).
+
 La v6 implementa en PS3 `sbrk`, `memset`, `strlen`, `strcpy`, `strcmp`, etc. (eran stubs que
 devolvian 0). Sin eso, el `malloc(24 MB)` de `flInitialize` fallaba, imprimia "failed to
 allocate memory" y `main` reintentaba para siempre.
