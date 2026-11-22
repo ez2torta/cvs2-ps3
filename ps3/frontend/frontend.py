@@ -215,10 +215,12 @@ class Recomp:
             if i.k != 'N' or (i.w >> 26) != 15 or i.rel: continue
             v = i.w & 0xffff
             if v == 0x2000 and f.name in UNCACHED:
-                i.w &= 0xffff0000; s.hwlog.append('%s %x uncached' % (f.name, i.a)); continue
+                i.w &= 0xffff0000; i.imm = 0
+                s.hwlog.append('%s %x uncached' % (f.name, i.a)); continue
             if v not in HWMAP: continue
             if v in HWFORCE.get(f.name, ()):
-                i.w = (i.w & 0xffff0000) | HWMAP[v]; s.hwlog.append('%s %x %04x forced' % (f.name, i.a, v)); continue
+                i.w = (i.w & 0xffff0000) | HWMAP[v]; i.imm = HWMAP[v]
+                s.hwlog.append('%s %x %04x forced' % (f.name, i.a, v)); continue
             reg = i.t; mem = False
             for q in ins[j+1:j+40]:
                 if q.k == 'DATA': break
@@ -229,6 +231,7 @@ class Recomp:
                 if q.k in ('JR','J'): break
             if mem:
                 i.w = (i.w & 0xffff0000) | HWMAP[v]
+                i.imm = HWMAP[v]          # backend_c emite desde imm, no desde w
                 s.hwlog.append('%s %x %04x' % (f.name, i.a, v))
 
     def build_cfg(s, f):
