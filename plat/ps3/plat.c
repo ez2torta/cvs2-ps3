@@ -418,12 +418,14 @@ static void watchdog(void *arg)
     unsigned stuck_s = 0;
     (void)arg;
     for (;;) {
-        char b[256];
+        char b[384];
         { extern volatile uint32_t plat_trans_n0, plat_trans_n;
-        snprintf(b, sizeof b, "alive frames=%llu calls=%llu fn=%08x ra=%08x sp=%08x mscal=%u trans_n0=%u trans_n=%u",
+        snprintf(b, sizeof b, "alive frames=%llu calls=%llu fn=%08x ra=%08x sp=%08x mscal=%u trans_n0=%u trans_n=%u "
+                 "r4=%08x r5=%08x r6=%08x r9=%08x r10=%08x r3=%08x",
                  (unsigned long long)plat_frames, (unsigned long long)guest_calls,
                  plat_last_fn, (uint32_t)r[31], (uint32_t)r[29], dma_stat.vif_mscal,
-                 (unsigned)plat_trans_n0, (unsigned)plat_trans_n); }
+                 (unsigned)plat_trans_n0, (unsigned)plat_trans_n,
+                 (uint32_t)r[4], (uint32_t)r[5], (uint32_t)r[6], (uint32_t)r[9], (uint32_t)r[10], (uint32_t)r[3]); }
         plat_status(b);
         if (plat_frames == last) {
             /* Si el juego se queda dentro de un mismo frame mas de 20 s, se
