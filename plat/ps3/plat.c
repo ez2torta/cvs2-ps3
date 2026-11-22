@@ -419,9 +419,11 @@ static void watchdog(void *arg)
     (void)arg;
     for (;;) {
         char b[256];
-        snprintf(b, sizeof b, "alive frames=%llu calls=%llu fn=%08x ra=%08x sp=%08x mscal=%u",
+        { extern volatile uint32_t plat_trans_n0, plat_trans_n;
+        snprintf(b, sizeof b, "alive frames=%llu calls=%llu fn=%08x ra=%08x sp=%08x mscal=%u trans_n0=%u trans_n=%u",
                  (unsigned long long)plat_frames, (unsigned long long)guest_calls,
-                 plat_last_fn, (uint32_t)r[31], (uint32_t)r[29], dma_stat.vif_mscal);
+                 plat_last_fn, (uint32_t)r[31], (uint32_t)r[29], dma_stat.vif_mscal,
+                 (unsigned)plat_trans_n0, (unsigned)plat_trans_n); }
         plat_status(b);
         if (plat_frames == last) {
             /* Si el juego se queda dentro de un mismo frame mas de 20 s, se

@@ -26,9 +26,23 @@ for p in glob.glob('build/emit_c/src/fn_*.c'):
 goto L00121b98;'''
     new = '''wr32(ADDR(29,272), (uint32_t)r[2]);
 if (r[2] == 0) wr32(ADDR(29,272), 1);   /* DIAG: flTransSS count 0 */
+{ extern volatile uint32_t plat_trans_n0; plat_trans_n0 = (uint32_t)r[2]; }   /* DIAG */
 goto L00121b98;'''
     if old in s:
-        open(p, 'w').write(s.replace(old, new, 1))
+        s = s.replace(old, new, 1)
+        # DIAG: ultimo valor del contador n en el decremento (lo imprime el watchdog)
+        old2 = '''L00122720:
+wr32(ADDR(29,272), (uint32_t)r[2]);
+'''
+        new2 = '''L00122720:
+wr32(ADDR(29,272), (uint32_t)r[2]);
+{ extern volatile uint32_t plat_trans_n; plat_trans_n = (uint32_t)r[2]; }   /* DIAG */
+'''
+        if old2 in s:
+            s = s.replace(old2, new2, 1)
+        else:
+            sys.stderr.write('diag_trans: no encontrado el decremento (L00122720)\n')
+        open(p, 'w').write(s)
         patched += 1
     break
 if not patched:

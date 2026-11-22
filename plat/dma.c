@@ -310,3 +310,6 @@ void dma_report(char *out, int n)
              dma_stat.gif_packets, dma_stat.gif_regs, dma_stat.gif_image,
              dma_stat.gif_packed, dma_stat.gif_words, dma_stat.bad_tags);
 }
+
+/* DIAG (scripts/diag_trans.sh): contador n de flTransSS, visible en el watchdog */
+volatile uint32_t plat_trans_n0, plat_trans_n;
