@@ -18,12 +18,15 @@
 
 #include "runtime.h"
 #include "plat.h"
+#include "dma.h"
+#include "adxf.h"
 
 #ifndef CVS2_ROOT
 #define CVS2_ROOT "."
 #endif
 
 int plat_verbose = 1;
+extern uint32_t plat_last_fn;
 
 typedef struct { char name[32]; uint32_t entry, arg; int used; } pth_t;
 static pth_t threads[64];
@@ -171,6 +174,11 @@ static void hle_printf(void)
                               fmt, (unsigned long long)r[5], (unsigned long long)r[6], (unsigned long long)r[7]);
 }
 
+void plat_watch_wr32(uint32_t a, uint32_t v)
+{
+    fprintf(stderr, "[watch] wr32 %08x = %08x fn=%08x ra=%08x\n", a, v, plat_last_fn, (uint32_t)r[31]);
+}
+
 void plat_hle_call(const char *name, uint32_t addr)
 {
     static const char *seen[512];
@@ -187,6 +195,19 @@ void plat_hle_call(const char *name, uint32_t addr)
     }
     setret(0);
 
+    if (!strcmp(name, "sceDmaReset")) { setret(0); return; }
+    if (!strcmp(name, "sceDmaGetChan")) {
+        static int off = -1;
+        if (off < 0) off = getenv("CVS2_NO_DMA") != 0;
+        setret(off ? 0 : dma_get_chan((int)r[4])); return;
+    }
+    if (!strcmp(name, "sceDmaSend")) {
+        static int off = -1;
+        if (off < 0) off = getenv("CVS2_NO_DMA") != 0;
+        if (!off) dma_send((uint32_t)r[4], (uint32_t)r[5]);
+        setret(0); return;
+    }
+    if (!strcmp(name, "sceDmaSync")) { setret(0); return; }
     if (!strcmp(name, "sceKernelGetThreadId")) { setret(1); return; }
     if (!strcmp(name, "sceKernelCreateThread")) {
         int id = 0x100 + nth;
@@ -298,6 +319,8 @@ void plat_hle_call(const char *name, uint32_t addr)
     if (!strcmp(name, "kputchar")) { fputc((int)(r[4] & 0xff), stdout); return; }
     if (!strcmp(name, "VSync") || !strcmp(name, "VSync2")) { vcount++; return; }
 
+    if (adxf_hle(name)) return;
+
     if (!strcmp(name, "ADXT_Create")) { setret(0x00550000u); return; }
     if (!strcmp(name, "ADXT_GetStat")) { setret(0); return; }
     if (!strcmp(name, "ADXF_GetPtStat") || !strcmp(name, "ADXF_GetStat")) { setret(3); return; }
@@ -336,6 +359,11 @@ void plat_frame(void)
     if (plat_verbose && (plat_frames % 60) == 1)
         fprintf(stderr, "[frame] %llu calls=%llu\n", (unsigned long long)plat_frames,
                 (unsigned long long)guest_calls);
+    if (plat_verbose && ((plat_frames % 600) == 120)) {
+        char b[512];
+        dma_report(b, sizeof b);
+        fprintf(stderr, "[%s]\n", b);
+    }
 }
 
 void plat_stop(void)
@@ -377,6 +405,13 @@ void plat_sp_note(uint32_t pc, uint64_t sp)
 void plat_check_sp(uint32_t addr)
 {
     plat_last_fn = addr;
+    { static uint32_t trace_fn; static int inited;
+      if (!inited) { const char *t = getenv("CVS2_TRACE_FN"); trace_fn = t ? (uint32_t)strtoul(t, 0, 16) : 0; inited = 1; }
+      if (trace_fn && addr == trace_fn)
+          fprintf(stderr, "[trace] fn=%08x a0=%llx a1=%llx a2=%llx a3=%llx ra=%08x sp=%08x\n",
+                  addr, (unsigned long long)r[4], (unsigned long long)r[5],
+                  (unsigned long long)r[6], (unsigned long long)r[7], (uint32_t)r[31], (uint32_t)r[29]);
+    }
     if (r[29] < 0x08000000ull || r[29] > 0x0a000000ull) {
         fprintf(stderr, "\n[sp-entry] %08x sp=%08llx ra=%08x\n", addr,
                 (unsigned long long)r[29], (uint32_t)r[31]);

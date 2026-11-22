@@ -75,6 +75,7 @@ void plat_status(const char *msg)
     fflush(stdout);
 }
 
+void plat_watch_wr32(uint32_t a, uint32_t v) { (void)a; (void)v; }
 void plat_log(const char *fmt, ...) { (void)fmt; }
 void plat_fatal(const char *fmt, ...) { (void)fmt; sysProcessExit(1); }
 void rt_log(const char *fmt, ...) { (void)fmt; }

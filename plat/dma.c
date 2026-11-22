@@ -1,0 +1,286 @@
+/* Colas DMA del EE: recorrido de etiquetas y separacion VIF1/GIF.
+ *
+ * Ver include/dma.h.  Esta primera version no dibuja ni ejecuta la VU1:
+ * recorre las mismas cadenas que recorreria el runtime de PSP y cuenta el
+ * trabajo (etiquetas, palabras VIF, paquetes GIF) para saber que hay que
+ * portar en 2.1/2.3.  Los ganchos vif_* y gif_* son donde entrara el
+ * interprete.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "runtime.h"
+#include "dma.h"
+
+#define SCRATCH_BASE 0x70000000u
+#define SCRATCH_SIZE 0x00004000u
+
+struct dma_stats dma_stat;
+
+static FILE *dump_f;
+static uint32_t dump_words;
+
+void dma_dump_enable(const char *path)
+{
+    dump_f = fopen(path, "wb");
+    dump_words = 0;
+}
+void dma_dump_close(void)
+{
+    if (dump_f) { fclose(dump_f); dump_f = 0; }
+}
+
+static inline void dump32(uint32_t v)
+{
+    if (!dump_f) return;
+    fwrite(&v, 4, 1, dump_f);
+    dump_words++;
+}
+
+/* direccion de etiqueta/dato -> direccion lineal del guest */
+static inline uint32_t dma_map(uint32_t a)
+{
+    /* El frontend reubica la scratchpad del EE en 0x00010000.  La cadena se
+       lanza con el alias uncached (bit 31), como en el runtime de PSP. */
+    if (a & 0x80000000u) return 0x00010000u + (a & 0x3ff0u);
+    return a & 0x1fffffffu;
+}
+
+/* ------------------------------------------------------------- VIF1 ---- */
+static struct {
+    int cmd, num, imm, left;
+    uint32_t buf[1032];
+    int bufn;
+} vif;
+
+static int vif_unpack_words(int cmd, int num)
+{
+    if (!num) num = 0x100;                 /* 0 = 256 en VIF */
+    switch (cmd) {
+    case 0x60: return (num * 4 + 3) / 4;   /* S_32   */
+    case 0x61: return (num * 2 + 3) / 4;   /* S_16   */
+    case 0x62: return (num + 3) / 4;       /* S_8    */
+    case 0x64: return num * 2;             /* V2_32  */
+    case 0x65: return (num * 3 + 3) / 4;   /* V2_16  */
+    case 0x66: return (num + 3) / 4;       /* V2_8   */
+    case 0x68: return num * 3;             /* V3_32  */
+    case 0x69: return (num * 5 + 3) / 4;   /* V3_16  */
+    case 0x6a: return (num * 3 + 3) / 4;   /* V3_8   */
+    case 0x6c: return num * 4;             /* V4_32  */
+    case 0x6d: return num * 2;             /* V4_16  */
+    case 0x6e: return num;                 /* V4_8   */
+    case 0x6b: return (num + 3) / 4;       /* V4_5   */
+    case 0x67: return (num * 2 + 3) / 4;   /* V4_4   */
+    default:   return num;
+    }
+}
+
+static void vif_payload(const uint32_t *p, int n)
+{
+    switch (vif.cmd) {
+    case 0x20: dma_stat.vif_stmask++; break;
+    case 0x30: dma_stat.vif_strow++; break;
+    case 0x31: dma_stat.vif_stcol++; break;
+    case 0x4a: dma_stat.vif_mpg++; dma_stat.vif_mpg_words += (uint32_t)n;
+               for (int i = 0; i < n; i++) dump32(p[i]);
+               break;
+    case 0x50:
+    case 0x51: dma_stat.vif_direct += (uint32_t)n / 4; break;
+    default:
+        if (vif.cmd >= 0x60) dma_stat.vif_unpack[vif.cmd & 15]++;
+        else dma_stat.vif_other++;
+        break;
+    }
+}
+
+/* mete palabras VIF ya leidas del guest; el estado persiste entre etiquetas */
+static void vif_word(uint32_t w)
+{
+    if (vif.left > 0) {
+        if (vif.bufn < (int)(sizeof vif.buf / sizeof vif.buf[0])) vif.buf[vif.bufn++] = w;
+        vif.left--;
+        if (!vif.left) { vif_payload(vif.buf, vif.bufn); vif.bufn = 0; }
+        return;
+    }
+    if (!w) return;
+    vif.cmd = (w >> 24) & 0x7f;
+    vif.num = (w >> 16) & 0xff;
+    vif.imm = w & 0xffff;
+    if (vif.cmd >= 0x60) {
+        vif.left = vif_unpack_words(vif.cmd, vif.num);
+        vif.bufn = 0;
+        if (!vif.left) { dma_stat.vif_unpack[vif.cmd & 15]++; }
+    } else switch (vif.cmd) {
+    case 0x20: vif.left = 1; vif.bufn = 0; break;
+    case 0x30:
+    case 0x31: vif.left = 4; vif.bufn = 0; break;
+    case 0x4a: vif.left = (vif.num ? vif.num : 256) * 2; vif.bufn = 0; break;
+    case 0x50:
+    case 0x51: vif.left = (vif.imm ? vif.imm : 65536) * 4; vif.bufn = 0; break;
+    case 0x14:
+    case 0x15:
+    case 0x17: dma_stat.vif_mscal++; break;
+    default: break;
+    }
+}
+
+static void vif_feed(uint32_t addr, int nwords)
+{
+    for (int i = 0; i < nwords; i++) vif_word(rd32(addr + (uint32_t)i * 4u));
+    dma_stat.vif_words += (uint32_t)nwords;
+}
+
+/* --------------------------------------------------------------- GIF --- */
+/* Recorre paquetes GIF de una transferencia de `qwords` palabras de 128 bits.
+   Cada paquete se autodescribe (NLOOP/FLG/NREG); se acota al espacio que la
+   etiqueta DMA transfiere de verdad. */
+static void gif_parse(uint32_t addr, int qwords)
+{
+    while (qwords > 0) {
+        uint32_t w0 = rd32(addr), w1 = rd32(addr + 4);
+        int nloop = (int)(w0 & 0x7fff), eop = (int)((w0 >> 15) & 1);
+        int flg = (int)((w1 >> 26) & 3), nreg = (int)((w1 >> 28) & 15);
+        if (!nreg) nreg = 16;
+        int n = 1 + (flg == 0 ? nloop * nreg : flg == 1 ? (nloop * nreg + 1) / 2 : nloop);
+        if (n > qwords) n = qwords;
+        if (n < 1) n = 1;
+        dma_stat.gif_packets++;
+        if (flg == 0) dma_stat.gif_regs += (uint32_t)nloop;
+        else if (flg == 2) dma_stat.gif_image += (uint32_t)nloop;
+        else if (flg == 1) dma_stat.gif_packed += (uint32_t)nloop;
+        else dma_stat.gif_other += (uint32_t)nloop;
+        dma_stat.gif_words += (uint32_t)n;
+        if (dump_f) {
+            for (int i = 0; i < n * 4; i++) dump32(rd32(addr + (uint32_t)i * 4u));
+        }
+        addr += (uint32_t)n * 16u;
+        qwords -= n;
+        if (eop) break;
+    }
+}
+
+/* ----------------------------------------------------------- cadenas --- */
+/* Bloque falso de registros DMA.  Upstream lo pone en ps2_hw_ee+0x8000;
+   aqui 0x10008000 cae en la pagina de hardware (o en RAM en x86) y el juego
+   solo escribe/lee CHCR y los punteros de cola. */
+#define DMA_FAKE_BASE 0x10008000u
+
+uint32_t dma_get_chan(int ch)
+{
+    return DMA_FAKE_BASE + ((uint32_t)(ch & 15) << 12);
+}
+
+int dma_chan_of(uint32_t h)
+{
+    if (h < DMA_FAKE_BASE || h >= DMA_FAKE_BASE + 16u * 0x1000u) return -1;
+    return (int)((h - DMA_FAKE_BASE) >> 12);
+}
+
+static void dma_walk(int ch, uint32_t tag, int tte)
+{
+    uint32_t addr = dma_map(tag);
+    if (getenv("CVS2_DMA_DEBUG") && dma_stat.sends[ch] <= 6) {
+        fprintf(stderr, "[dma] ch%d send tag=%08x -> %08x words:", ch, tag, addr);
+        for (int k = 0; k < 8; k++) fprintf(stderr, " %08x", rd32(addr + (uint32_t)k * 4u));
+        fprintf(stderr, "\n        low10000:");
+        for (int k = 0; k < 8; k++) fprintf(stderr, " %08x", rd32(0x10000u + (uint32_t)k * 4u));
+        fprintf(stderr, "\n        scratch:");
+        for (int k = 0; k < 8; k++) fprintf(stderr, " %08x", rd32(0x70000000u + (uint32_t)k * 4u));
+        fprintf(stderr, "\n");
+    }
+    uint32_t stack[8];
+    int sp = 0;
+    for (int guard = 0; guard < 100000; guard++) {
+        uint32_t t0 = rd32(addr), t1 = rd32(addr + 4);
+        /* El frontend reubica la scratchpad en 0x0001xxxx; el runtime de PSP
+           reconstruye la etiqueta original (0x7xxxxxxx) con esta regla. */
+        if ((t0 & 0x7fff0000u) == 0x00010000u) t0 = (t0 & 0x8000ffffu) | 0x70000000u;
+        uint32_t qwc = t0 & 0xffffu;
+        int id = (int)((t0 >> 28) & 7);
+        uint32_t data = addr + 16, next = 0, a = t1;
+        int end = 0;
+        dump32(t0); dump32(t1); dump32(rd32(addr + 8)); dump32(rd32(addr + 12));
+
+        switch (id) {
+        case 0: data = dma_map(a); end = 1; break;            /* REFE */
+        case 1: next = data + qwc * 16u; break;               /* CNT  */
+        case 2: next = dma_map(a); break;                     /* REF  */
+        case 3:
+        case 4: data = dma_map(a); next = addr + 16; break;   /* REFS/REFL */
+        case 5: if (sp < 8) stack[sp++] = addr + 16; next = dma_map(a); break;
+        case 6: next = sp ? stack[--sp] : 0; end = !sp; break;
+        case 7: end = 1; break;
+        }
+        dma_stat.tags[ch]++;
+        dma_stat.bytes[ch] += qwc * 16u;
+
+        if (data >= GUEST_SIZE) { dma_stat.bad_tags++; break; }
+        if (ch == 1) {
+            if (tte) vif_feed(addr + 8, 2);       /* VIF1: palabras 2-3 de la etiqueta */
+            if (qwc) vif_feed(data, (int)qwc * 4);
+        } else if (ch == 2) {
+            if (qwc) gif_parse(data, (int)qwc);
+        }
+        if (end || !next) break;
+        if (next >= GUEST_SIZE) { dma_stat.bad_tags++; break; }
+        addr = next;
+    }
+    if (dump_f) fflush(dump_f);
+}
+
+void dma_send(uint32_t handle, uint32_t tag)
+{
+    int ch = dma_chan_of(handle);
+    if (ch < 0) { dma_stat.bad_tags++; return; }
+    dma_stat.sends[ch]++;
+    dma_walk(ch, tag, 0);
+}
+
+/* flPS2DmaAddQueue: el juego encola cadenas VIF1 que se ejecutan al hacer
+   flPS2DmaWait.  Es el camino de dibujo real (el de PSP lo hace nativo). */
+#define NPEND 512
+static uint32_t pend[NPEND];
+static int npend;
+
+void dma_add_queue(uint32_t entry, uint32_t control)
+{
+    (void)control;
+    if (npend == NPEND) dma_flush();
+    pend[npend++] = entry;
+}
+
+void dma_flush(void)
+{
+    static int dbg;
+    for (int i = 0; i < npend; i++) {
+        if (getenv("CVS2_DMA_DEBUG") && dbg < 6) {
+            uint32_t a = dma_map(pend[i]);
+            fprintf(stderr, "[dma] flush entry=%08x -> %08x words:", pend[i], a);
+            for (int k = 0; k < 8; k++) fprintf(stderr, " %08x", rd32(a + (uint32_t)k * 4u));
+            fprintf(stderr, "\n");
+            dbg++;
+        }
+        dma_stat.sends[1]++;
+        dma_walk(1, pend[i], 1);
+    }
+    npend = 0;
+}
+
+void dma_reset_stats(void) { memset(&dma_stat, 0, sizeof dma_stat); }
+
+void dma_report(char *out, int n)
+{
+    snprintf(out, (size_t)n,
+             "dma: ch1 sends=%u tags=%u bytes=%u vif_words=%u mpg=%u/%uw mscal=%u "
+             "unpack(v4_32=%u v3_32=%u v2_32=%u v4_16=%u v3_16=%u v4_8=%u otros=%u) direct=%u "
+             "| ch2 sends=%u tags=%u bytes=%u gif_pk=%u regs=%u img=%u packed=%u words=%u bad=%u",
+             dma_stat.sends[1], dma_stat.tags[1], dma_stat.bytes[1], dma_stat.vif_words,
+             dma_stat.vif_mpg, dma_stat.vif_mpg_words, dma_stat.vif_mscal,
+             dma_stat.vif_unpack[0xc], dma_stat.vif_unpack[8], dma_stat.vif_unpack[4],
+             dma_stat.vif_unpack[0xd], dma_stat.vif_unpack[9], dma_stat.vif_unpack[0xe],
+             dma_stat.vif_other, dma_stat.vif_direct,
+             dma_stat.sends[2], dma_stat.tags[2], dma_stat.bytes[2],
+             dma_stat.gif_packets, dma_stat.gif_regs, dma_stat.gif_image,
+             dma_stat.gif_packed, dma_stat.gif_words, dma_stat.bad_tags);
+}

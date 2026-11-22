@@ -21,6 +21,7 @@ extern uint32_t plat_last_pc;
 #define CVS2_ROOT "."
 #endif
 
+static uint8_t scratch_mem[0x4000] __attribute__((aligned(64)));
 static int alarm_ticks;
 static void on_alarm(int sig)
 {
@@ -109,6 +110,10 @@ int main(int argc, char **argv)
 
     M = calloc(1, GUEST_SIZE);
     if (!M) { fprintf(stderr, "sin memoria para el guest\n"); return 1; }
+    { const char *w = getenv("CVS2_WATCH"); plat_watch_addr = w ? (uint32_t)strtoul(w, 0, 16) : 0;
+      const char *s = getenv("CVS2_WATCH_SIZE"); plat_watch_size = s ? (uint32_t)strtoul(s, 0, 0) : 4; }
+    SCRATCH = getenv("CVS2_SCRATCH_OLD") ? M : scratch_mem;
+    if (SCRATCH == scratch_mem) memset(SCRATCH, 0, 0x4000);
     if (base + size > GUEST_SIZE) { fprintf(stderr, "imagen demasiado grande\n"); return 1; }
     memcpy(M + base, data, size);
     /* paginas de hardware del EE/GS: sin emulacion, se dejan en estado idle */

@@ -5,8 +5,21 @@
 #   scripts/dk gcc -O2 -o build/t t.c # prueba x86
 #   scripts/dk python3 tests/difftest.py ...
 # Monta el repo en /src. Si upstream/ es un enlace fuera del repo, también se monta (solo lectura) en la misma ruta.
+# Las variables CVS2_* del host se pasan al contenedor (p. ej. CVS2_DMA_DEBUG=1).
 cd "$(dirname "$0")/.." || exit 1
 IMG=${DK_IMAGE:-ps3dev-latest:latest}
 EXTRA=
 if [ -L upstream ]; then U=$(readlink -f upstream); EXTRA="-v $U:$U:ro"; fi
-exec docker run --rm $EXTRA -v "$(pwd)":/src -w /src "$IMG" "$@"
+# Los AFS del usuario viven fuera del repo y upstream/fs/PS2 apunta a ellos.
+# Se montan los directorios destino de esos enlaces (solo lectura).
+SEEN=
+for L in upstream/fs/PS2/*; do
+    [ -L "$L" ] || continue
+    D=$(dirname "$(readlink -f "$L")")
+    case " $SEEN " in *" $D "*) continue ;; esac
+    SEEN="$SEEN $D"
+    case "$D" in /*) EXTRA="$EXTRA -v $D:$D:ro" ;; esac
+done
+ENVARGS=
+for v in $(env | sed -n 's/^\(CVS2_[A-Za-z0-9_]*\)=.*/\1/p'); do ENVARGS="$ENVARGS -e $v"; done
+exec docker run --rm $EXTRA $ENVARGS -v "$(pwd)":/src -w /src "$IMG" "$@"
