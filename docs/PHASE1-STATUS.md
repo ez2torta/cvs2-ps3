@@ -90,7 +90,9 @@ Se documento la maquina de estados y se desbloquearon dos pasos del arranque
   El difftest 1.5 sigue 100/100.
 - **Efecto**: sin desborde de pila, frames 2 221 -> 3 121+, y VU1 sube a
   `mscal=300555`, `mpg=34594/7520194w`.
-- **Bloqueo actual**: bucle en `flTransSS` llamando a `check_cache` ~14,5 M/s.
+- **Bloqueo actual**: `flTransSS` recibe un flujo de sprites a cero
+  (`0x013666c0`, nadie escribe ahi); con `count=0` su `while (--n)` da 2^32
+  vueltas (unas 40 min de emulacion, no un cuelgue infinito).
 - **PS3**: v16 incluye ADXF + CD/DVD reales (ver `docs/data/ps3_run.md`).
 - **Diagnostico**: `CVS2_PROF`, `CVS2_DUMP`, `CVS2_PAD_CHAIN`, `CVS2_MC`,
   `CVS2_ISO`.

@@ -196,33 +196,34 @@ Corregido: si el `jal` apunta a `f.a` se emite `guest_call(f.a)` y se sigue en
 | `mscal` | 34 130 | **300 555** |
 | `mpg` | 1 893 / 422 024 w | **34 594 / 7 520 194 w** |
 
-## Bloqueo actual: `flTransSS` / `check_cache`
+## Bloqueo actual: `flTransSS` con un flujo de sprites vacio
 
-Ahora el juego se queda dentro de `flTransSS` (`0x1219d0`) llamando a
-`check_cache` (`0x122d70`) ~14,5 M de veces por segundo.  El perfil muestra
-**sólo** `check_cache`, así que el bucle está dentro de `flTransSS` (que asigna
-páginas de textura/sprite con dos bucles acotados: `< 257` y `< 1025`).
+Cadena: `cptrans_sub` (`0x13df90`) / `cptrans_shd` (`0x13ede0`) →
+`flMeltTrans` (`0x1452f0`) → `flTransSS` (`0x1219d0`).
 
-Trazando la llamada (`CVS2_TRACE_FN=122d70`) se ve que **siempre** recibe los
-mismos argumentos:
+`flMeltTrans` pasa a `flTransSS` el puntero `*(u32*)(this+16)`; en la partida
+ese puntero vale `0x013666c0` y **esa zona esta a cero y nadie escribe en
+ella** (comprobado con `CVS2_WATCH=13666c0 CVS2_WATCH_SIZE=0x1000`: 0
+escrituras, ni `wr16` ni `wr32`).
 
-```
-[trace] fn=00122d70 a0=1452620 a1=100 a2=0 ra=00121cd8 sp=09effa70
-```
-
-El bucle está entre `0x121b98` y `0x122754` (`goto L00121b98` en 0x122754) y su
-contador es un local en `sp+272` que se decrementa una vez por vuelta:
+El recuento del bucle sale de `rd16(base + *(u32*)(base + idx*4))`:
 
 ```
-L0012271c: r2 = *(u32*)(sp+272); r2--; *(u32*)(sp+272) = r2;
-L00122728: if (r2 != 0) { r21 += 8; goto L00121b98; }
+[cc3] base=013666c0 idx=128 count=0
 ```
 
-Es decir: `flTransSS` está recorriendo una lista de sprites cuya longitud sale
-enorme (o negativa), así que "termina" en la práctica nunca.  Siguiente paso:
-ver de dónde sale `*(u32*)(sp+272)` (probablemente el número de comandos de
-sprite que el juego acaba de generar) y si depende de VU1/VU0 o de un contador
-que nuestra capa DMA no actualiza.
+Con `count = 0` el bucle `while (--n != 0)` se convierte en **2^32 vueltas**
+(no es infinito: a ~1,8 M iteraciones/s son ~40 minutos).  Eso explica por que
+el juego "se queda" justo despues del melt, con `check_cache` a 14,5 M/s y
+`plat_frames` clavado.
+
+Estado: falta encontrar quien deberia rellenar `0x13666c0` (el flujo de sprites
+de la transicion).  Nada en el codigo traducido escribe en esa direccion, asi
+que o el puntero `this+16` es de otro objeto, o la transicion depende de algo
+que no emulamos (VU0/GS) y el flujo se queda vacio.
+
+Nota: el MISMO caso sirve de comprobacion cruzada; si se rellena el buffer,
+`count` sera > 0 y el bucle durara lo normal.
 
 ## Herramientas de diagnostico anadidas
 

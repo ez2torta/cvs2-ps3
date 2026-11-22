@@ -113,6 +113,8 @@ static inline void wr8(uint32_t a, uint32_t v)
 }
 static inline void wr16(uint32_t a, uint32_t v)
 {
+    if (plat_watch_addr && a >= plat_watch_addr && a < plat_watch_addr + plat_watch_size)
+        plat_watch_wr32(a, v & 0xffffu);
     v &= 0xffffu;
 #ifdef CVS2_GUEST_BSWAP
     v = (uint16_t)((v >> 8) | (v << 8));
