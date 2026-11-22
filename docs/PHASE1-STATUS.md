@@ -28,6 +28,10 @@ Upstream: cvs2src r16 (`2939829`), fijado en `upstream/`. Baseline de PSP en `ba
   Se descartan las que acceden fuera de los 2 MB del bloque de prueba (129) y las que no son emitibles.
 - Modelo de registros: R5900 con GPR de 128 bits (`r[32]` + `rh[32]`). LQ/SQ ya no pisan `rt+1`;
   arreglado el caso de `flPS2GetSystemMemoryHandle` que dejaba a cero los buffers temporales.
+  Difftest 100 funciones x 1000 estados: **0 fallos**.
+- VU1: banco con los 51 microprogramas reales y un kernel plano. En x86, ~30 ns por
+  instruccion VU1 (`FLAT_0032`, 600 instrucciones por ejecucion); ver `docs/data/vu1bench.md`.
+  El paquete v8 lo ejecuta en la PPU antes del juego.
 - Arranque x86: 17 941 frames en 12 s; antes del arreglo se quedaba en el frame 61 (ExpandFont).
   DMA medido en el bucle de titulo: ~166 cadenas VIF1/frame (~483 palabras VIF, ~38 qwords GIF) y
   1 envio GIF/frame. Sin MPG/MSCAL/UNPACK: ese bucle no usa VU1.
