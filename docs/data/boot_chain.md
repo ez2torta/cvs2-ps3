@@ -171,11 +171,32 @@ Tras ~2 221 frames la pila del guest baja de `0x08000000` y el runtime aborta
 (`[sp-write]`).  En el log el `pc` es siempre `__ieee754_sqrt` (`0x110b08`)
 llamado desde `sqrt` (`0x114f88`), y `sp` baja de forma monotona ~31 MB.
 
-`sqrt` y `__ieee754_sqrt` no se llaman entre si (sus unicas llamadas son a
-`dpadd/dpsub/dpmul/dpdiv/dpcmp`), asi que el descenso viene de mas arriba:
-algo no restaura `$sp` (o aloca ~16 MB por nivel) y todo lo que viene detras
-hereda la pila corrida.  Siguiente paso: `CVS2_PROF=1` justo antes del
-desborde para ver la cadena que precede a `sqrt`.
+El perfil (`CVS2_PROF=1`) lo aclara: no es recursion, es un **bucle caliente**.
+
+```
+  3241725  __unpack_d
+  1080575  00114f60   sqrt          (1,08 M llamadas en ~1 s)
+  1080575  fptodp
+  1080575  dptofp
+  1080575  dpcmp
+  1080575  __ieee754_sqrt
+  1080575  isnan
+  1080575  __unpack_f
+   360192  plmatInit
+   360191  plmatMul
+```
+
+Las 5 llamadas a `sqrt` del binario estan en `atan2`, `PADRead_for_PS2` y
+**`plmatInvert`** (3 sitios).  `plmatInvert` a 360 k/s significa ~14 000
+iteraciones por frame: el juego se queda dentro de un solo frame calculando
+inversas de matriz con `sqrt` (que ademas pasa por el paquete `double` de
+GCC 2.95: `fptodp/dptofp/dpcmp/isnan` en cada llamada) y la pila se va
+corriendo ~14 bytes por iteracion hasta desbordar.
+
+Hipotesis: la matriz que invierte contiene `NaN`/`Inf` (o el determinante es 0)
+porque algun calculo previo -probablemente FPU/VU0- sale mal, y el bucle no
+converge.  Siguiente paso: volcar la matriz de entrada de `plmatInvert` en el
+frame donde se dispara (`CVS2_DUMP_FRAME`) y comparar con la PSP.
 
 ## Herramientas de diagnostico anadidas
 
