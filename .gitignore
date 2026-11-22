@@ -3,6 +3,13 @@ build/
 baseline/*.S
 fs/
 *.iso
+*.ISO
 *.AFS
+*.BIN
+*.pkg
+*.elf
+*.self
+*.zip
+*.rar
 *.pyc
 __pycache__/
