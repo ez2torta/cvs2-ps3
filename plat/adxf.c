@@ -103,7 +103,15 @@ int adxf_hle(const char *name)
         int ptid = (int)r[4] & (MAXPT - 1);
         part_t *pt = &parts[ptid];
         const char *fname = (const char *)M + (uint32_t)r[5];
+        char alt[16];
         if (pt->tab) { free(pt->tab); pt->tab = 0; }
+        {   /* diag PS3: volcado del nombre que construye el sprintf del juego */
+            const unsigned char *u = (const unsigned char *)fname;
+            plat_log("adxf: LoadPartitionNw pt=%d name@%08x = %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
+                     ptid, (uint32_t)r[5], u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11]);
+            /* nombre vacio: el sprintf recompilado falla en PPU; se usa AFS0<ptid>.AFS */
+            if (!u[0]) { snprintf(alt, sizeof alt, "AFS%02d.AFS", ptid); fname = alt; plat_log("adxf: nombre vacio, uso %s\n", alt); }
+        }
         plat_file *f = open_afs(fname);
         if (!f) { ret(0); return 1; }
         uint8_t hdr[8];
