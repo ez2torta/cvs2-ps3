@@ -106,7 +106,12 @@ int pad_hle(const char *name)
         int port = (int)r[4];
         uint32_t buf = (uint32_t)r[6];
         uint32_t k = keys_now(port);
-        if (getenv("CVS2_PAD_DEBUG") && k) fprintf(stderr, "[pad] frame=%llu port=%d keys=%04x\n", (unsigned long long)plat_frames, port, k);
+        static unsigned long nread;
+        if (getenv("CVS2_PAD_DEBUG") && (k || nread < 8))
+            fprintf(stderr, "[pad] #%lu frame=%llu port=%d keys=%04x buf=%08x\n",
+                    nread, (unsigned long long)plat_frames, port, k, buf);
+        nread++;
+        if (getenv("CVS2_PAD_DEBUG") && nread == 2000) fprintf(stderr, "[pad] 2000 lecturas\n");
         uint16_t b = (uint16_t)~k;
         uint8_t *p = M + buf;
         memset(p, 0, 32);

@@ -27,6 +27,8 @@ static int alarm_ticks;
 static void on_alarm(int sig)
 {
     (void)sig;
+    { extern void plat_dump(void); extern void plat_prof_dump(void);
+      plat_dump(); plat_prof_dump(); }
     fprintf(stderr, "\n[alarm %d] fn=%08x pc=%08x ra=%08x gp=%08x sp=%08x calls=%llu\n",
             alarm_ticks, plat_last_fn, plat_last_pc, (uint32_t)r[31], (uint32_t)r[28], (uint32_t)r[29],
             (unsigned long long)guest_calls);

@@ -6,20 +6,37 @@
 #   scripts/dk python3 tests/difftest.py ...
 # Monta el repo en /src. Si upstream/ es un enlace fuera del repo, también se monta (solo lectura) en la misma ruta.
 # Las variables CVS2_* del host se pasan al contenedor (p. ej. CVS2_DMA_DEBUG=1).
+#
+# Las rutas montadas pueden tener espacios, así que los argumentos extra se
+# acumulan ya entrecomillados y se expanden con eval.
 cd "$(dirname "$0")/.." || exit 1
 IMG=${DK_IMAGE:-ps3dev-latest:latest}
 EXTRA=
-if [ -L upstream ]; then U=$(readlink -f upstream); EXTRA="-v $U:$U:ro"; fi
-# Los AFS del usuario viven fuera del repo y upstream/fs/PS2 apunta a ellos.
-# Se montan los directorios destino de esos enlaces (solo lectura).
 SEEN=
+
+add_mount() {
+    # add_mount <directorio-en-host>
+    D=$1
+    [ -n "$D" ] || return 0
+    case "$SEEN" in *"|$D|"*) return 0 ;; esac
+    SEEN="$SEEN|$D|"
+    EXTRA="$EXTRA -v \"$D:$D:ro\""
+}
+
+if [ -L upstream ]; then add_mount "$(readlink -f upstream)"; fi
+# Los AFS del usuario viven fuera del repo y upstream/fs/PS2 apunta a ellos.
 for L in upstream/fs/PS2/*; do
     [ -L "$L" ] || continue
-    D=$(dirname "$(readlink -f "$L")")
-    case " $SEEN " in *" $D "*) continue ;; esac
-    SEEN="$SEEN $D"
-    case "$D" in /*) EXTRA="$EXTRA -v $D:$D:ro" ;; esac
+    add_mount "$(dirname "$(readlink -f "$L")")"
 done
+# La imagen ISO del disco del usuario tambien vive fuera del repo.
+if [ -n "$CVS2_ISO" ] && [ -e "$CVS2_ISO" ]; then
+    add_mount "$(dirname "$(readlink -f "$CVS2_ISO")")"
+fi
+
 ENVARGS=
-for v in $(env | sed -n 's/^\(CVS2_[A-Za-z0-9_]*\)=.*/\1/p'); do ENVARGS="$ENVARGS -e $v"; done
-exec docker run --rm $EXTRA $ENVARGS -v "$(pwd)":/src -w /src "$IMG" "$@"
+for v in $(env | sed -n 's/^\(CVS2_[A-Za-z0-9_]*\)=.*/\1/p'); do
+    eval "ENVARGS=\"\$ENVARGS -e $v=\\\"\$$v\\\"\""
+done
+
+eval "exec docker run --rm $EXTRA $ENVARGS -v \"$(pwd):/src\" -w /src \"$IMG\" \"\$@\""

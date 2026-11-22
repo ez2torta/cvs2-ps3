@@ -21,6 +21,7 @@
 #include "dma.h"
 #include "adxf.h"
 #include "pad.h"
+#include "cd.h"
 
 #ifndef CVS2_ROOT
 #define CVS2_ROOT "."
@@ -196,6 +197,35 @@ void plat_hle_call(const char *name, uint32_t addr)
     }
     setret(0);
 
+    /* Memory card (libmc).  Por defecto no hay tarjeta: el juego tiene un
+     * camino propio para "sin tarjeta" y asi sale de la pantalla de
+     * comprobacion del auto-load.  CVS2_MC=card simula una tarjeta. */
+    if (!strncmp(name, "sceMc", 5)) {
+        static int mc_mode = -1;                 /* 0 = sin tarjeta, 1 = con */
+        if (mc_mode < 0) mc_mode = getenv("CVS2_MC") != NULL;
+        if (getenv("CVS2_PAD_DEBUG"))
+            fprintf(stderr, "[mc] %s a0=%llx a1=%llx a2=%llx\n", name,
+                    (unsigned long long)r[4], (unsigned long long)r[5],
+                    (unsigned long long)r[6]);
+        if (!strcmp(name, "sceMcInit") || !strcmp(name, "sceMcEnd")) { setret(0); return; }
+        if (!strcmp(name, "sceMcSync")) {
+            uint32_t pr = (uint32_t)r[6];
+            if (pr) wr32(pr, mc_mode ? 0 : 0xffffffffu);
+            setret(1);
+            return;
+        }
+        if (!strcmp(name, "sceMcGetInfo")) {
+            if (!mc_mode) { setret(0xffffffffu); return; }
+            if (r[6]) wr32((uint32_t)r[6], 0);      /* type */
+            if (r[7]) wr32((uint32_t)r[7], 0x2000);  /* free */
+            if (r[8]) wr32((uint32_t)r[8], 0);       /* format */
+            setret(0);
+            return;
+        }
+        setret(mc_mode ? 0 : 0xffffffffu);
+        return;
+    }
+
     if (!strcmp(name, "sceDmaReset")) { setret(0); return; }
     if (!strcmp(name, "sceDmaGetChan")) {
         static int off = -1;
@@ -300,6 +330,7 @@ void plat_hle_call(const char *name, uint32_t addr)
     if (!strcmp(name, "sceSifRebootIop") || !strcmp(name, "sceSifSyncIop")) { setret(1); return; }
     if (!strcmp(name, "sceSifLoadModule") || !strcmp(name, "sceSifLoadModuleBuffer") ||
         !strcmp(name, "sceSifLoadStartModule")) { setret(1); return; }
+    if (cd_hle(name)) return;
     if (!strcmp(name, "sceCdInit") || !strcmp(name, "sceCdMmode") || !strcmp(name, "sceCdSync") ||
         !strcmp(name, "sceCdDiskReady")) { setret(0); return; }
 
@@ -383,6 +414,21 @@ void plat_frame(void)
     if (plat_verbose && (plat_frames % 60) == 1)
         fprintf(stderr, "[frame] %llu calls=%llu fn=%08x ra=%08x\n", (unsigned long long)plat_frames,
                 (unsigned long long)guest_calls, plat_last_fn, (uint32_t)r[31]);
+    static uint32_t pad_prev;
+    static int chain_on = -1;
+    if (chain_on < 0) chain_on = getenv("CVS2_PAD_CHAIN") != NULL;
+    if (chain_on) {
+        uint32_t pad_now = rd32(0x54abd8u);
+        if ((plat_frames % 20) == 0 || pad_now != pad_prev) {
+            fprintf(stderr, "[pad2] f=%llu src0=%08x src1=%08x tab0=%08x tab1=%08x "
+                            "k0=%04x h0=%04x k1=%04x\n",
+                    (unsigned long long)plat_frames,
+                    rd32(0x45f6e8u), rd32(0x45f6e8u + 0x34),
+                    rd32(0x54abd8u), rd32(0x54abd8u + 0x88),
+                    rd16(0x49d5d0u), rd16(0x49d5d0u + 4), rd16(0x49d5d0u + 0x14));
+            pad_prev = pad_now;
+        }
+    }
     if (plat_verbose && ((plat_frames % 600) == 120)) {
         char b[512];
         dma_report(b, sizeof b);
@@ -390,8 +436,31 @@ void plat_frame(void)
     }
 }
 
+void plat_dump(void)
+{
+    /* CVS2_DUMP="addr[:len][,addr[:len]]..." en hexadecimal */
+    char buf[512], *tok, *save = NULL;
+    const char *d = getenv("CVS2_DUMP");
+    if (!d) return;
+    snprintf(buf, sizeof buf, "%s", d);
+    for (tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
+        char *e;
+        unsigned long a = strtoul(tok, &e, 16);
+        unsigned long n = (*e == ':') ? strtoul(e + 1, NULL, 0) : 16;
+        unsigned long i;
+        fprintf(stderr, "[dump] %08lx:", a);
+        for (i = 0; i < n; i++) {
+            if (i && (i % 16) == 0) fprintf(stderr, "\n[dump] %08lx:", a + i);
+            fprintf(stderr, " %02x", rd8((uint32_t)(a + i)));
+        }
+        fprintf(stderr, "\n");
+    }
+}
+
 void plat_stop(void)
 {
+    plat_dump();
+    { extern void plat_prof_dump(void); plat_prof_dump(); }
     fprintf(stderr, "\n[stop] frames=%llu calls=%llu fn=%08x pc=%08x ra=%08x sp=%08llx\n",
             (unsigned long long)plat_frames, (unsigned long long)guest_calls, plat_last_fn, plat_last_pc,
             (uint32_t)r[31], (unsigned long long)r[29]);
@@ -426,9 +495,40 @@ void plat_sp_note(uint32_t pc, uint64_t sp)
     }
 }
 
+/* Perfil de funciones: cuenta entradas por direccion (CVS2_PROF=1). */
+#define PROF_N 16384
+static uint32_t prof_key[PROF_N];
+static uint64_t prof_cnt[PROF_N];
+
+static void prof_add(uint32_t a)
+{
+    uint32_t i = (a * 2654435761u) & (PROF_N - 1);
+    while (prof_key[i] && prof_key[i] != a) i = (i + 1) & (PROF_N - 1);
+    prof_key[i] = a;
+    prof_cnt[i]++;
+}
+
+void plat_prof_dump(void)
+{
+    int k, i;
+    fprintf(stderr, "\n[prof] top funciones por numero de entradas\n");
+    for (k = 0; k < 400; k++) {
+        uint32_t best = 0;
+        uint64_t bc = 0;
+        for (i = 0; i < PROF_N; i++) if (prof_cnt[i] > bc) { bc = prof_cnt[i]; best = prof_key[i]; }
+        if (!bc) break;
+        fprintf(stderr, "[prof] %10llu %08x\n", (unsigned long long)bc, best);
+        for (i = 0; i < PROF_N; i++) if (prof_key[i] == best) { prof_cnt[i] = 0; break; }
+    }
+}
+
 void plat_check_sp(uint32_t addr)
 {
     plat_last_fn = addr;
+    { static int prof_on = -1;
+      if (prof_on < 0) prof_on = getenv("CVS2_PROF") != NULL;
+      if (prof_on) prof_add(addr);
+    }
     { static uint32_t trace_fn; static int inited;
       if (!inited) { const char *t = getenv("CVS2_TRACE_FN"); trace_fn = t ? (uint32_t)strtoul(t, 0, 16) : 0; inited = 1; }
       if (trace_fn && addr == trace_fn)

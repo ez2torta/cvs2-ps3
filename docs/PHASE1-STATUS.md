@@ -66,3 +66,21 @@ Upstream: cvs2src r16 (`2939829`), fijado en `upstream/`. Baseline de PSP en `ba
    (MPG) o llegar a una escena 3D; el bucle de titulo actual no ejecuta VU1.
 2. Medir GS con volumen representativo; con ese dato decidir C vs PPC64/SPU.
 3. Cerrar 1.7: pad/SIF/MC y ampliar la RAM de guest de PS3 (los buffers del juego piden ~108 MB).
+
+## Avance 2026-11-22: cadena de arranque
+
+Se documento la maquina de estados y se desbloquearon dos pasos del arranque
+(ver `docs/data/boot_chain.md`):
+
+- **Pad**: la cadena `scePadRead` -> `PADRead_for_PS2` -> `tarPADRead` ->
+  `mlPADGetALL` -> `CS_IORead` funciona; mapa de bits por boton verificado.
+- **Tarjeta de memoria**: el HLE devolvia 0 a todo, el juego creia tener
+  tarjeta y esperaba una respuesta asincrona; ahora `sceMcGetInfo` -> `-1`
+  por defecto (`CVS2_MC=card` simula tarjeta).  El estado de pantalla pasa de
+  1 a 2.
+- **CD/DVD** (`plat/cd.c`): lector ISO9660 sobre la ISO del usuario.  El DVCI
+  ya encuentra `\PS2\0FLIST.DIR;1` y las cuatro particiones AFS.
+- **Bloqueo actual**: `Meltw` (`0x19fcb0`) no termina con el flujo que recibe
+  en el frame ~781; saltandolo el juego llega a 3121+ frames.
+- **Diagnostico**: `CVS2_PROF`, `CVS2_DUMP`, `CVS2_PAD_CHAIN`, `CVS2_MC`,
+  `CVS2_ISO`.
