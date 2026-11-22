@@ -429,6 +429,10 @@ void plat_frame(void)
             pad_prev = pad_now;
         }
     }
+    { static long dump_frame = -1;
+      if (dump_frame < 0) { const char *e = getenv("CVS2_DUMP_FRAME"); dump_frame = e ? atol(e) : 0; }
+      if (dump_frame && (long)plat_frames == dump_frame) { extern void plat_dump(void); plat_dump(); }
+    }
     if (plat_verbose && ((plat_frames % 600) == 120)) {
         char b[512];
         dma_report(b, sizeof b);

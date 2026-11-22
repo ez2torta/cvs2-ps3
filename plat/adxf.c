@@ -128,6 +128,8 @@ int adxf_hle(const char *name)
     if (!strcmp(name, "ADXF_OpenAfs")) {
         int ptid = (int)r[4] & (MAXPT - 1), flid = (int)r[5];
         part_t *pt = &parts[ptid];
+        if (getenv("CVS2_IO"))
+            fprintf(stderr, "[adxf] open pt=%d fl=%d count=%u\n", ptid, flid, pt ? pt->count : 0);
         if (!pt->tab || flid < 0 || (uint32_t)flid >= pt->count) { ret(0); return 1; }
         adxf_t *h = newfh();
         if (!h) { ret(0); return 1; }
@@ -200,10 +202,21 @@ int adxf_hle(const char *name)
         int total = (int)((h->size + 2047u) / 2048u);
         if ((int)h->pos + nsct > total) nsct = total - (int)h->pos;
         if (nsct <= 0) { h->stat = 3; ret(0); return 1; }
-        uint32_t off = h->base + h->pos * 2048u;
-        int n = (int)((h->pos + (uint32_t)nsct) * 2048u > h->size ? h->size - off : (uint32_t)nsct * 2048u);
+        /* `off` es absoluto dentro del AFS (base + pos*2048) pero `h->size` es
+         * el tamano del fichero: lo que queda por leer es size - pos*2048, no
+         * size - off (restar la base dejaba longitudes negativas y no se leia
+         * nada). */
+        uint32_t rel = h->pos * 2048u;
+        uint32_t want = (uint32_t)nsct * 2048u;
+        uint32_t remain = (rel < h->size) ? h->size - rel : 0;
+        uint32_t off = h->base + rel;
+        int n = (int)(want > remain ? remain : want);
+        if (n <= 0) { h->stat = 3; ret(0); return 1; }
         plat_file_seek(h->f, (long)off, 0);
         int got = plat_file_read(h->f, M + buf, n);
+        if (getenv("CVS2_IO"))
+            fprintf(stderr, "[adxf] read pt=%d fl=%d off=%u sct=%d buf=%08x n=%d got=%d\n",
+                    h->ptid, h->flid, off, nsct, buf, n, got);
         if (got < 0) { h->stat = 4; ret(0); return 1; }
         h->pos += (uint32_t)nsct;
         h->stat = 3;

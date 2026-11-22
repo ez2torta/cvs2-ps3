@@ -80,7 +80,11 @@ Se documento la maquina de estados y se desbloquearon dos pasos del arranque
   1 a 2.
 - **CD/DVD** (`plat/cd.c`): lector ISO9660 sobre la ISO del usuario.  El DVCI
   ya encuentra `\PS2\0FLIST.DIR;1` y las cuatro particiones AFS.
-- **Bloqueo actual**: `Meltw` (`0x19fcb0`) no termina con el flujo que recibe
-  en el frame ~781; saltandolo el juego llega a 3121+ frames.
+- **ADXF**: `ADXF_ReadNw` restaba la base del AFS dos veces y calculaba una
+  longitud negativa; **las 54 lecturas del arranque devolvian 0 bytes**.  Ahora
+  devuelven todo, y como consecuencia **VU1 se ejecuta**: `mpg=1893/422024w
+  mscal=34130`, ~53 `MSCAL`/frame entre los frames 62 y 700.
+- **Bloqueo actual**: descenso monotono de la pila del guest (`sqrt` /
+  `__ieee754_sqrt`) que desborda en el frame ~2 221.
 - **Diagnostico**: `CVS2_PROF`, `CVS2_DUMP`, `CVS2_PAD_CHAIN`, `CVS2_MC`,
   `CVS2_ISO`.

@@ -5,10 +5,11 @@ llegar a una partida 3D para poder medir VU1/GS reales.
 
 ## Resumen
 
-Con la capa CD/DVD sobre la ISO del usuario y el HLE de tarjeta de memoria, el
-juego **sale** de la comprobacion de tarjeta (estado 1) y entra en el estado 2,
-donde empieza a cargar datos del disco.  Ahora mismo se detiene en
-`Meltw` (frame ~781).
+Con la capa CD/DVD sobre la ISO del usuario, el HLE de tarjeta de memoria y el
+arreglo de `ADXF_ReadNw`, el juego **sale** de la comprobacion de tarjeta
+(estado 1), entra en el estado 2, carga datos reales del disco y **llega a
+ejecutar VU1** (`mscal=34130`), algo que antes no ocurria nunca.  Ahora mismo
+revienta la pila del guest en el frame ~2 221.
 
 ## El `work` principal
 
@@ -121,34 +122,60 @@ Resultado en el arranque:
 `scripts/dk` monta el directorio de `CVS2_ISO` en el contenedor y ahora
 entrecomilla los montajes (las rutas del usuario tienen espacios).
 
-## Bloqueo actual: `Meltw`
+## `Meltw` no era el problema: era `ADXF_ReadNw`
 
-Frame ~781, `load_set` (`0x141300`) → `load_arc_texture` (`0x142420`) →
-`Meltw` (`0x19fcb0`) con
+`Meltw` (`0x19fcb0`) es un decodificador RLE de 16 bits: lee una palabra de
+control cada 16 items, y si el bit esta puesto lee un comando; termina cuando
+`comando == 0` y la palabra siguiente vale `0`.  Si el origen es todo ceros
+**nunca termina**, y eso era exactamente lo que pasaba.
+
+Depurando con `CVS2_DUMP_FRAME` se vio que `arena + 0x670000` (`0xcf06c0`)
+estaba a **cero** hasta el frame 780, justo antes del cuelgue.  El motivo:
+
+```c
+/* plat/adxf.c, ADXF_ReadNw (antes) */
+uint32_t off = h->base + h->pos * 2048u;
+int n = (int)((h->pos + nsct) * 2048u > h->size
+              ? h->size - off            /* <-- resta la base DOS veces */
+              : nsct * 2048u);
+```
+
+`off` es absoluto dentro del AFS (`base + pos*2048`) pero `h->size` es el
+tamaño del fichero, asi que `size - off` sale negativo para cualquier fichero
+con `base` grande.  Resultado: `plat_file_read(..., n<0)` no leia nada y **las
+54 lecturas ADXF del arranque devolvian 0 bytes**.  Todas las texturas, el
+microcodigo VU1 y los flujos de `Meltw` estaban a cero.
+
+Corregido: lo que queda por leer es `size - pos*2048`.
+
+```c
+uint32_t rel    = h->pos * 2048u;
+uint32_t remain = (rel < h->size) ? h->size - rel : 0;
+int      n      = (int)(want > remain ? remain : want);
+```
+
+Efecto inmediato: las 54 lecturas devuelven `got == n`, y **VU1 empieza a
+ejecutarse** en el informe de DMA:
 
 ```
-src = *(u32*)0x3f2594 + info->[4] = 0x006806c0 + 0x00670000 = 0x00cf06c0
-dst = 0x006806c0
+mpg=1893/422024w mscal=34130 unpack(v4_32=34240 ...) direct=894310
 ```
 
-`Meltw` es un decodificador RLE de 16 bits (palabra de control cada 16 items;
-si el bit esta puesto lee un comando; termina cuando `comando>>11 == 0` y la
-palabra siguiente vale 0).  Con el flujo de `0xcf06c0` **nunca encuentra el
-terminador**: no hace ninguna llamada al guest en 8 s.
+Es decir, 1 893 subidas de microcodigo (422 024 palabras, ~844 KB) y 34 130
+`MSCAL` entre los frames ~62 y ~700 (unas 53 llamadas a VU1 por frame).  El
+juego llega a la escena 3D; antes de este arreglo no ejecutaba VU1 nunca.
 
-Experimento: parchear `Meltw` para que retorne al instante lleva el juego de
-781 a **3121+ frames** y el siguiente punto caliente es `flTransSS`
-(`0x121900`) → `check_cache` (`0x122d70`).  Es decir, el bloqueo es un efecto
-de transicion/carga mal alimentado, no el motor del juego.
+## Bloqueo actual: descenso de pila hasta desbordar
 
-Siguientes pasos para desbloquearlo:
+Tras ~2 221 frames la pila del guest baja de `0x08000000` y el runtime aborta
+(`[sp-write]`).  En el log el `pc` es siempre `__ieee754_sqrt` (`0x110b08`)
+llamado desde `sqrt` (`0x114f88`), y `sp` baja de forma monotona ~31 MB.
 
-1. Entender el formato de `Meltw` (probablemente un "melt" de imagen) y de
-   donde sale `info->[4]` (parece un offset dentro del area cargada en
-   `0x6806c0`).  Comparar con la PSP (`upstream/src`) si lo implementa.
-2. Alternativa para medir: stub controlado de `Meltw` solo en el build de
-   benchmark (`CVS2_SKIP=19fcb0`), dejando claro que es una medida, no el port.
-3. Con eso, seguir hasta que `mscal` deje de ser 0.
+`sqrt` y `__ieee754_sqrt` no se llaman entre si (sus unicas llamadas son a
+`dpadd/dpsub/dpmul/dpdiv/dpcmp`), asi que el descenso viene de mas arriba:
+algo no restaura `$sp` (o aloca ~16 MB por nivel) y todo lo que viene detras
+hereda la pila corrida.  Siguiente paso: `CVS2_PROF=1` justo antes del
+desborde para ver la cadena que precede a `sqrt`.
 
 ## Herramientas de diagnostico anadidas
 
@@ -158,6 +185,8 @@ Siguientes pasos para desbloquearlo:
 | `CVS2_DUMP=addr[:len][,addr[:len]]` | volcado de memoria del guest |
 | `CVS2_PAD_CHAIN=1` | estado de la cadena de pad cada frame (y al cambiar) |
 | `CVS2_MC=card` | simular tarjeta de memoria presente |
+| `CVS2_IO=1` | traza de aperturas y lecturas ADXF (offset, sectores, buffer) |
+| `CVS2_DUMP_FRAME=N` | volcado de memoria en el frame N |
 | `CVS2_ISO=...` | imagen ISO9660 del disco |
 
 ## Como reproducir
