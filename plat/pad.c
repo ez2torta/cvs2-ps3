@@ -120,12 +120,6 @@ int pad_hle(const char *name)
         if (getenv("CVS2_PAD_DEBUG") && (k || nread < 8))
             fprintf(stderr, "[pad] #%lu frame=%llu port=%d keys=%04x buf=%08x\n",
                     nread, (unsigned long long)plat_frames, port, k, buf);
-        { static uint32_t lastk = 0xffffffffu;   /* diag: plat_log funciona tambien en PS3 */
-          if (nread < 6 || k != lastk) {
-              if (nread < 400 || k) plat_log("pad: read #%lu frame=%llu port=%d keys=%04x buf=%08x\n",
-                       nread, (unsigned long long)plat_frames, port, k, buf);
-              lastk = k;
-          } }
         nread++;
         if (getenv("CVS2_PAD_DEBUG") && nread == 2000) fprintf(stderr, "[pad] 2000 lecturas\n");
         uint16_t b = (uint16_t)~k;
@@ -136,6 +130,14 @@ int pad_hle(const char *name)
         p[2] = (uint8_t)(b & 0xff);
         p[3] = (uint8_t)(b >> 8);
         p[4] = p[5] = p[6] = p[7] = 0x80;
+        { static uint32_t lastk = 0xffffffffu;   /* diag: lo escrito, releido del guest */
+          if (nread < 6 || k != lastk) {
+              if (nread < 400 || k)
+                  plat_log("pad: read #%lu frame=%llu port=%d keys=%04x buf=%08x b=%04x escrito=%02x %02x %02x %02x readback=%08x %08x",
+                           nread, (unsigned long long)plat_frames, port, k, buf, b,
+                           p[0], p[1], p[2], p[3], rd32(buf), rd32(buf + 4));
+              lastk = k;
+          } }
         r[2] = 32;
         return 1;
     }
