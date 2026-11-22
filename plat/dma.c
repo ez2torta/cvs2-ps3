@@ -44,7 +44,9 @@ static inline uint32_t dma_map(uint32_t a)
     /* El frontend reubica la scratchpad del EE en 0x00010000.  La cadena se
        lanza con el alias uncached (bit 31), como en el runtime de PSP. */
     if (a & 0x80000000u) return 0x00010000u + (a & 0x3ff0u);
-    return a & 0x1fffffffu;
+    /* direccion fisica del guest (64 MB); no usar 0x1fffffff: en PS3
+       0x10000000+ cae en la pagina de hardware, no en RAM. */
+    return a & 0x0fffffffu;
 }
 
 /* ------------------------------------------------------------- VIF1 ---- */
@@ -254,15 +256,17 @@ void dma_flush(void)
 {
     static int dbg;
     for (int i = 0; i < npend; i++) {
+        uint32_t e = pend[i], ea = e & 0x0fffffffu;
+        if ((e >> 28) == 2) ea = rd32(ea);      /* registro de material -> cadena */
         if (getenv("CVS2_DMA_DEBUG") && dbg < 6) {
-            uint32_t a = dma_map(pend[i]);
+            uint32_t a = dma_map(ea);
             fprintf(stderr, "[dma] flush entry=%08x -> %08x words:", pend[i], a);
             for (int k = 0; k < 8; k++) fprintf(stderr, " %08x", rd32(a + (uint32_t)k * 4u));
             fprintf(stderr, "\n");
             dbg++;
         }
         dma_stat.sends[1]++;
-        dma_walk(1, pend[i], 1);
+        dma_walk(1, ea, 1);
     }
     npend = 0;
 }

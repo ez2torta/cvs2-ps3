@@ -90,7 +90,7 @@ frames=300 calls=242097 calls_frame=786.8 total_us=480673 us_frame=1602.2 ms_fra
 | Medida | Umbral | Resultado |
 |---|---|---|
 | Lógica del juego por frame | < 8 ms | **1,602 ms: PASA** |
-| VU1 + GS por frame | < 6 ms | no medido (sin emulación GS/VU) |
+| VU1 + GS por frame | < 6 ms | **VU1 interprete PPU: 214,7 ns/instr**; 6 ms = ~27 900 instr/frame, insuficiente |
 | Frame completo | < 16,6 ms con 2 ms de margen | pendiente de VU1/GS |
 
 Margen: con el presupuesto de 16,6 ms quedan **14,998 ms**; si VU1+GS costara los 6 ms del
@@ -98,6 +98,19 @@ umbral, el frame saldría en **7,6 ms**. La lógica deja mucho margen.
 
 Con este dato, el **backend C es viable** y no hay urgencia de pasar a PPC64 (ADR 0002); se
 revisa si VU1/GS o el backend RSX consumen el margen.
+
+## VU1 en PS3 (v9, 2026-11-22)
+
+El banco de `docs/data/vu1bench.md` ejecuta el kernel plano del programa VU1 mas
+largo (600 instrucciones) en la PPU:
+
+    FLAT_Vu1Code_0032_0002  ns/instr=214.70  ns/run=128821
+
+El interprete de VU1 en la PPU solo cabe **~27 900 instrucciones VU1 por frame**
+en los 6 ms del umbral.  Es insuficiente para una escena 3D: el interprete en
+PPU **no es viable**.  El siguiente paso es medir el camino nativo de
+`tools/vurec.py` (`VU_VFPU`) o moverlo a SPU; la logica del juego (1,602 ms)
+sigue pasando.
 
 ## Notas de interpretación
 
