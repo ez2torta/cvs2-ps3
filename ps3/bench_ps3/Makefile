@@ -17,14 +17,15 @@ CFLAGS := -O2 -mcpu=cell -mhard-float -mno-altivec -fno-strict-aliasing \
           -Wall -Wno-unused-variable -Wno-unused-label -Wno-unused-function \
           -Wno-unused-but-set-variable -Wno-missing-field-initializers \
           -I$(ROOT) -I$(ROOT)/build/emit_c/include -I$(PS3DEV)/ppu/include -I$(PS3DEV)/portlibs/ppu/include -I$(ROOT)/include \
-          -I$(ROOT)/plat/ps3 -I$(ROOT)/ps3/bench_ps3 \
+          -I$(ROOT)/plat/ps3 -I$(ROOT)/ps3/bench_ps3 -I$(ROOT)/ps3/vu1bench -I$(ROOT)/build/vu1bench \
           -DCVS2_HW_PAGE -DGUEST_RAM=0x04000000u -DHW_SIZE=0x200000u
 LDFLAGS := -Wl,--no-multi-toc -L$(PS3DEV)/ppu/lib
 LIBS := -lsysmodule -lsysutil -lrt -lm
 
 GEN := $(ROOT)/build/emit_c/src
 SRC := $(wildcard $(GEN)/fn_*.c) $(GEN)/dispatch.c $(GEN)/hle.c $(GEN)/runtime.c \
-       $(ROOT)/plat/ps3/plat.c $(ROOT)/ps3/bench_ps3/main.c
+       $(ROOT)/plat/ps3/plat.c $(ROOT)/plat/dma.c $(ROOT)/ps3/bench_ps3/main.c \
+       $(ROOT)/build/vu1bench/vu1.c $(ROOT)/build/vu1bench/stubs.c $(ROOT)/ps3/vu1bench/run.c
 OBJ := $(patsubst $(ROOT)/%.c,$(ROOT)/build/ps3_bench/obj/%.o,$(SRC)) \
        $(ROOT)/build/ps3_bench/guest.o
 ELF := $(ROOT)/build/ps3_bench/bench.elf

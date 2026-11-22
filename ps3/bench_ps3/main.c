@@ -16,6 +16,7 @@
 #include "gfx.h"
 
 extern const uint8_t guest_image_start[], guest_image_end[];
+extern void vu1bench_run(int runs, void (*out)(const char *));
 extern uint32_t plat_last_fn;
 
 uint64_t bench_t0, bench_hz, bench_calls0;
@@ -82,6 +83,10 @@ int main(int argc, char **argv)
     r[4] = 1;
     r[5] = ap;
     r[31] = 0xdeadbeef;
+
+    plat_status("vu1bench-start");
+    vu1bench_run(500, plat_status);
+    plat_status("vu1bench-end");
 
     gfx_stub_init(640, 448, "CvS2 PS3 bench");
     plat_status("gfx");

@@ -76,6 +76,22 @@ void plat_status(const char *msg)
 }
 
 void plat_watch_wr32(uint32_t a, uint32_t v) { (void)a; (void)v; }
+
+static uint32_t vblank_handler;
+void plat_set_intc(int cause, uint32_t handler) { if (cause == 2) vblank_handler = handler; }
+void plat_invoke_vblank(void)
+{
+    if (!vblank_handler) return;
+    uint64_t sr[32], shi = hi, slo = lo, shi1 = hi1, slo1 = lo1;
+    uint32_t sf[32], sa[2], sfcr = fcr31;
+    int scc = cc;
+    memcpy(sr, r, sizeof sr); memcpy(sf, fpr, sizeof sf); sa[0] = facc[0]; sa[1] = facc[1];
+    uint32_t h = vblank_handler;
+    r[4] = 2; r[31] = 0xdeadbeefu;
+    guest_call(h);
+    memcpy(r, sr, sizeof sr); hi = shi; lo = slo; hi1 = shi1; lo1 = slo1;
+    memcpy(fpr, sf, sizeof sf); facc[0] = sa[0]; facc[1] = sa[1]; fcr31 = sfcr; cc = scc;
+}
 void plat_log(const char *fmt, ...) { (void)fmt; }
 void plat_fatal(const char *fmt, ...) { (void)fmt; sysProcessExit(1); }
 void rt_log(const char *fmt, ...) { (void)fmt; }
@@ -266,6 +282,7 @@ static void report_and_exit(void)
 
 void plat_frame(void)
 {
+    plat_invoke_vblank();
     if (plat_frames == 0) {
         bench_t0 = tb_read();
         bench_calls0 = guest_calls;

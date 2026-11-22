@@ -11,6 +11,7 @@ int gs_zhud = 1;
 zseg_t zseg_lo[256], zseg_hi[4];
 struct g3lastfast g3_lastfast;
 
+#ifndef __PPU__
 void rt_log(const char *fmt, ...)
 {
     va_list ap;
@@ -18,6 +19,7 @@ void rt_log(const char *fmt, ...)
     vfprintf(stderr, fmt, ap);
     va_end(ap);
 }
+#endif
 void rt_fatal(const char *fmt, ...)
 {
     va_list ap;
