@@ -2,15 +2,24 @@
 
 ## Que lleva el paquete
 
-`build/ps3_bench/cvs2_bench.pkg` (35 040 928 bytes, md5
-`22328a83e5b80754ab060f46db6b0d8a`):
+`build/ps3_bench/cvs2_bench.pkg` (35 049 040 bytes, md5
+`89ffcb9880e18c1c68a88dd65ec740f0`):
 
 - arranca el juego real con el backend C y `gfx_stub` (no dibuja);
 - banco VU1 nativo (interprete vs `vurec`) al principio;
 - **capa CD/DVD y ADXF reales** si los datos están en el USRDIR; si no,
   se comporta exactamente como v13/v14 (stubs);
 - escribe el resultado en `/dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.txt`
-  (también en `/dev_hdd0/tmp/` y `/dev_hdd0/`).
+  (también en `/dev_hdd0/tmp/` y `/dev_hdd0/`);
+- **objetivo de frames**: 300 sin datos (compuerta 1.8) y **3000 con datos**,
+  para que el arranque con todo llegue a la escena 3D.  Se puede forzar con
+  `/dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.cfg`:
+
+      frames=8000
+
+- **detector de bloqueo**: si el juego se queda más de 20 s dentro del mismo
+  frame, escribe `PARCIAL ...`, la línea `stuck fn=... ra=... sp=...` y sale,
+  en vez de quedarse colgado sin datos.
 
 ## Instalar
 
@@ -34,6 +43,16 @@ data adxf=0 cd=0
 ```
 
 `mscal=0` es esperado: sin datos no hay microcódigo VU1 que ejecutar.
+
+La salida incluye ahora (cada 30 frames y al final):
+
+```
+running frames=... us_frame=... mscal=<total> d_mscal/frame=<x> d_unpack/frame=<y> d_vif1/frame=<z>
+vu1 mscal=<total> mscal_frame=<x> mpg_uploads=<u> mpg_words=<w> unpack_v4=<v> vif_words=<n>
+```
+
+`d_mscal/frame` es el número de programas VU1 lanzados por frame en ese tramo:
+ese es el dato que dice cuánto VU1 ejecuta de verdad una escena 3D.
 
 ## Modo B: con datos (VU1 real)
 

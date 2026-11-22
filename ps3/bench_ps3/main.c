@@ -64,8 +64,10 @@ int main(int argc, char **argv)
     plat_status("guest-loaded");
     printf("[bench] guest %u bytes en %p, hw %p\n", (unsigned)n, (void *)M, (void *)HW);
 
+    bench_goal = plat_frame_goal(bench_goal);
     bench_hz = sysGetTimebaseFrequency();
-    printf("[bench] timebase %llu Hz, objetivo %d frames\n",
+    printf("[bench] datos=%d timebase %llu Hz, objetivo %d frames\n",
+           plat_data_present(),
            (unsigned long long)bench_hz, bench_goal);
 
     for (int i = 0; i < 32; i++) r[i] = 0;

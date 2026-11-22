@@ -47,6 +47,11 @@ void       plat_file_close(plat_file *f);
    La usa la capa CD/DVD (plat/cd.c) antes de sus rutas por defecto. */
 const char *plat_cd_image(void);
 
+/* 1 si la plataforma ve los datos del disco (AFS); en PS3 ademas permite
+   subir el numero de frames objetivo para llegar a una escena 3D. */
+int plat_data_present(void);
+int plat_frame_goal(int def);
+
 /* --- hilos / semaforos --------------------------------------------------- */
 typedef int plat_thread;
 typedef int plat_sema;

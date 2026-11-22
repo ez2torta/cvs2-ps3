@@ -53,6 +53,7 @@ void plat_deep(uint32_t addr, int depth);
 void plat_leak(uint32_t addr, uint64_t before, uint64_t after);
 void plat_ret_pc(uint32_t pc);
 void plat_pc(uint32_t pc);
+void plat_set_intc(int cause, uint32_t handler);
 void plat_stop(void);
 void plat_frame(void);
 

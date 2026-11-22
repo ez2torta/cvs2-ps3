@@ -128,6 +128,29 @@ static const char *ps3_root(void)
     return data_root;
 }
 
+int plat_data_present(void)
+{
+    plat_file *f = plat_file_open("PS2/AFS00.AFS", 0);
+    if (!f) return 0;
+    plat_file_close(f);
+    return 1;
+}
+
+int plat_frame_goal(int def)
+{
+    int goal = plat_data_present() ? 3000 : def;
+    FILE *f = fopen("/dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.cfg", "rb");
+    if (f) {
+        char line[128];
+        while (fgets(line, sizeof line, f)) {
+            int v;
+            if (sscanf(line, "frames=%d", &v) == 1 && v > 0) goal = v;
+        }
+        fclose(f);
+    }
+    return goal;
+}
+
 const char *plat_cd_image(void)
 {
     static char p[200];
@@ -348,13 +371,27 @@ void plat_pc(uint32_t p) { (void)p; }
 
 static void watchdog(void *arg)
 {
+    uint64_t last = 0;
+    unsigned stuck_s = 0;
     (void)arg;
     for (;;) {
         char b[256];
-        snprintf(b, sizeof b, "alive frames=%llu calls=%llu fn=%08x ra=%08x sp=%08x",
+        snprintf(b, sizeof b, "alive frames=%llu calls=%llu fn=%08x ra=%08x sp=%08x mscal=%u",
                  (unsigned long long)plat_frames, (unsigned long long)guest_calls,
-                 plat_last_fn, (uint32_t)r[31], (uint32_t)r[29]);
+                 plat_last_fn, (uint32_t)r[31], (uint32_t)r[29], dma_stat.vif_mscal);
         plat_status(b);
+        if (plat_frames == last) {
+            /* Si el juego se queda dentro de un mismo frame mas de 20 s, se
+             * saca el informe parcial (con el punto exacto) en vez de no
+             * sacar nada. */
+            if (++stuck_s >= 20) {
+                plat_status("stalled");
+                { extern void plat_report_partial(void); plat_report_partial(); }
+            }
+        } else {
+            stuck_s = 0;
+            last = plat_frames;
+        }
         sysUsleep(1000000);
     }
 }
@@ -365,25 +402,41 @@ void plat_start_watchdog(void)
     sysThreadCreate(&th, watchdog, NULL, 1000, 0x4000, 0, "cvs2-wd");
 }
 
-static void report_and_exit(void)
+static void report(int partial)
 {
     uint64_t t1 = tb_read();
     uint64_t dt = t1 - bench_t0;
     double total_us = bench_hz ? (double)dt * 1e6 / (double)bench_hz : 0.0;
     double per_us = plat_frames ? total_us / (double)plat_frames : 0.0;
     double cpf = plat_frames ? (double)(guest_calls - bench_calls0) / (double)plat_frames : 0.0;
-    char b[256];
+    char b[512];
     snprintf(b, sizeof b,
-             "frames=%llu calls=%llu calls_frame=%.1f total_us=%.0f us_frame=%.1f ms_frame=%.3f fault=%d",
+             "%sframes=%llu calls=%llu calls_frame=%.1f total_us=%.0f us_frame=%.1f ms_frame=%.3f fault=%d",
+             partial ? "PARCIAL " : "",
              (unsigned long long)plat_frames, (unsigned long long)guest_calls, cpf,
              total_us, per_us, per_us / 1000.0, guest_fault);
     plat_status(b);
+    /* Lo que de verdad interesa para VU1: cuantas MSCAL y cuantas palabras. */
+    snprintf(b, sizeof b,
+             "vu1 mscal=%u mscal_frame=%.2f mpg_uploads=%u mpg_words=%u unpack_v4=%u vif_words=%u",
+             dma_stat.vif_mscal,
+             plat_frames ? (double)dma_stat.vif_mscal / (double)plat_frames : 0.0,
+             dma_stat.vif_mpg, dma_stat.vif_mpg_words,
+             dma_stat.vif_unpack[0xc], dma_stat.vif_words);
+    plat_status(b);
     { char d[512]; dma_report(d, sizeof d); plat_status(d); }
-    { char e[128];
-      snprintf(e, sizeof e, "data adxf=%d cd=%d", adxf_has_data(), cd_is_open());
-      plat_status(e); }
-    sysProcessExit(0);
+    snprintf(b, sizeof b, "data adxf=%d cd=%d", adxf_has_data(), cd_is_open());
+    plat_status(b);
+    if (partial) {
+        snprintf(b, sizeof b, "stuck fn=%08x ra=%08x sp=%08x calls=%llu",
+                 plat_last_fn, (uint32_t)r[31], (uint32_t)r[29],
+                 (unsigned long long)guest_calls);
+        plat_status(b);
+    }
 }
+
+static void report_and_exit(void) { report(0); sysProcessExit(0); }
+void plat_report_partial(void) { report(1); sysProcessExit(0); }
 
 void plat_frame(void)
 {
@@ -395,14 +448,27 @@ void plat_frame(void)
     plat_frames++;
     if (plat_frames == 1 || plat_frames == 5 || plat_frames == 10)
         plat_status("frame-progress");
-    if ((plat_frames % 30) == 0 && plat_frames < (uint64_t)bench_goal) {
-        char b[200];
+    { static uint64_t fprev; static uint32_t mprev, uprev, sprev;
+      if ((plat_frames % 30) == 0 && plat_frames < (uint64_t)bench_goal) {
+        char b[240];
         uint64_t dt = tb_read() - bench_t0;
         double us = bench_hz ? (double)dt * 1e6 / (double)bench_hz : 0.0;
-        snprintf(b, sizeof b, "running frames=%llu calls=%llu us_frame=%.1f",
+        uint64_t nf = plat_frames - fprev;
+        uint32_t dm = dma_stat.vif_mscal - mprev;
+        uint32_t du = dma_stat.vif_unpack[0xc] - uprev;
+        uint32_t ds = dma_stat.sends[1] - sprev;
+        snprintf(b, sizeof b,
+                 "running frames=%llu calls=%llu us_frame=%.1f mscal=%u d_mscal/frame=%.2f "
+                 "d_unpack/frame=%.2f d_vif1/frame=%.2f",
                  (unsigned long long)plat_frames, (unsigned long long)guest_calls,
-                 us / (double)plat_frames);
+                 us / (double)plat_frames, dma_stat.vif_mscal,
+                 nf ? (double)dm / (double)nf : 0.0,
+                 nf ? (double)du / (double)nf : 0.0,
+                 nf ? (double)ds / (double)nf : 0.0);
         plat_status(b);
+        fprev = plat_frames; mprev = dma_stat.vif_mscal;
+        uprev = dma_stat.vif_unpack[0xc]; sprev = dma_stat.sends[1];
+      }
     }
     if (plat_frames >= (uint64_t)bench_goal) report_and_exit();
 }

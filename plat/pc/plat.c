@@ -22,6 +22,7 @@
 #include "adxf.h"
 #include "pad.h"
 #include "cd.h"
+#include "adxf.h"
 
 #ifndef CVS2_ROOT
 #define CVS2_ROOT "."
@@ -115,6 +116,8 @@ static void map_path(const char *in, char *out, size_t n)
 }
 
 const char *plat_cd_image(void) { return getenv("CVS2_ISO"); }
+int plat_data_present(void) { return adxf_has_data(); }
+int plat_frame_goal(int def) { return def; }
 
 plat_file *plat_file_open(const char *path, int write)
 {
