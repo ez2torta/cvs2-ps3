@@ -2,8 +2,8 @@
 
 ## Que lleva el paquete
 
-`build/ps3_bench/cvs2_bench.pkg` (35 049 040 bytes, md5
-`89ffcb9880e18c1c68a88dd65ec740f0`):
+`build/ps3_bench/cvs2_bench.pkg` (34 819 408 bytes, md5
+`c9594f0a2c850c583ddab37d0a8aa76a`):
 
 - arranca el juego real con el backend C y `gfx_stub` (no dibuja);
 - banco VU1 nativo (interprete vs `vurec`) al principio;
