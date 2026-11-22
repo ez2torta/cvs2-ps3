@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <lv2/process.h>
 #include <lv2/sysfs.h>
@@ -95,7 +96,20 @@ void plat_invoke_vblank(void)
     memcpy(r, sr, sizeof sr); hi = shi; lo = slo; hi1 = shi1; lo1 = slo1;
     memcpy(fpr, sf, sizeof sf); facc[0] = sa[0]; facc[1] = sa[1]; fcr31 = sfcr; cc = scc;
 }
-void plat_log(const char *fmt, ...) { (void)fmt; }
+/* plat_log no debe perderse: se vuelca al mismo fichero que plat_status (con
+ * tope, para que un bucle de error no llene el disco). */
+void plat_log(const char *fmt, ...)
+{
+    static int n;
+    char b[256];
+    va_list ap;
+    if (n > 4000) return;
+    n++;
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    plat_status(b);
+}
 void plat_fatal(const char *fmt, ...) { (void)fmt; sysProcessExit(1); }
 void rt_log(const char *fmt, ...) { (void)fmt; }
 void rt_boot(const char *fmt, ...) { (void)fmt; }
@@ -160,6 +174,9 @@ plat_file *plat_file_open(const char *path, int write)
             return pf;
         }
     }
+    { static int nfail;
+      if (nfail < 6) { nfail++; plat_log("file_open: no existe '%s' (probado %s | %s)",
+                                         path, cand[1], cand[2]); } }
     return NULL;
 }
 int plat_file_read(plat_file *f, void *buf, int n)
