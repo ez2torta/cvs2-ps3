@@ -201,10 +201,15 @@ Corregido: si el `jal` apunta a `f.a` se emite `guest_call(f.a)` y se sigue en
 Cadena: `cptrans_sub` (`0x13df90`) / `cptrans_shd` (`0x13ede0`) →
 `flMeltTrans` (`0x1452f0`) → `flTransSS` (`0x1219d0`).
 
-`flMeltTrans` pasa a `flTransSS` el puntero `*(u32*)(this+16)`; en la partida
-ese puntero vale `0x013666c0` y **esa zona esta a cero y nadie escribe en
-ella** (comprobado con `CVS2_WATCH=13666c0 CVS2_WATCH_SIZE=0x1000`: 0
-escrituras, ni `wr16` ni `wr32`).
+`flTransSS` toma la base del flujo de un **global**, no de un argumento:
+
+```
+0x121bfc  lw s1, -32624(gp)     ; base = *(u32*)(gp-32624) = *(u32*)0x003efd00
+```
+
+En la partida esa base vale `0x013666c0` y **esa zona esta a cero y nadie
+escribe en ella** (comprobado con `CVS2_WATCH=13666c0 CVS2_WATCH_SIZE=0x1000`:
+0 escrituras desde que se vigila tambien `wr16`).
 
 El recuento del bucle sale de `rd16(base + *(u32*)(base + idx*4))`:
 
