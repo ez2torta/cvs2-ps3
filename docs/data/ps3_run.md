@@ -2,10 +2,14 @@
 
 ## Que lleva el paquete
 
-`build/ps3_bench/cvs2_bench.pkg` (34 819 408 bytes, md5
-`a8d5131eb72f09294f29931104b8cdad`):
+`build/ps3_bench/cvs2_bench.pkg` (34 794 272 bytes, md5
+`8ec6021bb2355516e5ffab485770aa76`):
 
 - arranca el juego real con el backend C y `gfx_stub` (no dibuja);
+- **icono propio** (`ps3/bench_ps3/ICON0.png`, 320x176);
+- **capa de ficheros por llamadas lv2** (`sysLv2FsOpen/Read/LSeek64/FStat/Close`):
+  `fopen` de newlib no funciona en este entorno, y por eso la v19 no veia los
+  datos (`data adxf=0 cd=0` con los AFS ya copiados);
 - **lleva el parche de diagnostico de la transicion** (`scripts/diag_trans.sh`):
   `flTransSS` recibe el flujo de sprites vacio y su `count=0` hace que el bucle
   `while (--n)` de 2^32 vueltas.  El parche fuerza `count=1` (la transicion es

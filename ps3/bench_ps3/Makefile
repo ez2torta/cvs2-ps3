@@ -10,6 +10,8 @@ MAKE_SELF_NPDRM := $(PS3DEV)/bin/make_self_npdrm
 SFO := $(PS3DEV)/bin/sfo
 PKG := $(PS3DEV)/bin/pkg
 TITLE := CvS2 PS3 Bench
+# Icono propio si existe; si no, el generico del SDK
+BENCH_ICON := $(if $(wildcard $(ROOT)/ps3/bench_ps3/ICON0.png),$(ROOT)/ps3/bench_ps3/ICON0.png,$(PS3DEV)/bin/ICON0.PNG)
 TITLE_ID := CVS2BEN01
 CONTENT_ID := UP0001-$(TITLE_ID)_00-0000000000000000
 
@@ -60,7 +62,7 @@ pkg: $(ELF)
 	$(MAKE_SELF_NPDRM) $(ELF) $(ROOT)/build/ps3_bench/pkg/USRDIR/EBOOT.BIN $(CONTENT_ID)
 	$(FSELF) $(ELF) $(ROOT)/build/ps3_bench/pkg/USRDIR/RELOAD.SELF
 	$(SFO) --title "$(TITLE)" --appid "$(TITLE_ID)" -f $(PS3DEV)/bin/sfo.xml $(ROOT)/build/ps3_bench/pkg/PARAM.SFO
-	@cp $(PS3DEV)/bin/ICON0.PNG $(ROOT)/build/ps3_bench/pkg/ICON0.PNG
+	@cp $(BENCH_ICON) $(ROOT)/build/ps3_bench/pkg/ICON0.PNG
 	$(PKG) --contentid $(CONTENT_ID) $(ROOT)/build/ps3_bench/pkg/ $(ROOT)/build/ps3_bench/cvs2_bench.pkg
 	@ls -lh $(ROOT)/build/ps3_bench/cvs2_bench.pkg
 

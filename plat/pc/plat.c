@@ -105,6 +105,7 @@ static void map_path(const char *in, char *out, size_t n)
     while (*in == '/' || *in == '\\') in++;
     for (; *in && k + 1 < sizeof b; in++) b[k++] = (*in == '\\') ? '/' : *in;
     b[k] = 0;
+    if (b[0] == '/') { snprintf(out, n, "%s", b); return; }
     if (strstr(b, "SLUS_202.46"))
         snprintf(out, n, "%s/upstream/fs/SLUS_202.46", CVS2_ROOT);
     else if (strstr(b, "PS2/"))

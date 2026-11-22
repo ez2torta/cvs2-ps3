@@ -118,7 +118,7 @@ size_t plat_mem_available(void) { return 64u << 20; }
  * <root>/PS2/<nombre base>.  Sin datos devuelve NULL y el benchmark sigue
  * con los stubs de siempre.
  */
-struct plat_file { FILE *f; };
+struct plat_file { s32 fd; long size; };
 static char data_root[160];
 
 static const char *ps3_root(void)
@@ -127,6 +127,64 @@ static const char *ps3_root(void)
         snprintf(data_root, sizeof data_root, "%s", "/dev_hdd0/game/CVS2BEN01/USRDIR");
     return data_root;
 }
+
+const char *plat_cd_image(void)
+{
+    static char p[200];
+    if (!p[0]) snprintf(p, sizeof p, "%s/PS2/disc.iso", ps3_root());
+    return p;
+}
+
+/* newlib/fopen no funciona en este entorno (PSL1GHT): se usan las llamadas
+ * lv2 directamente, igual que hace probe.c para escribir el log. */
+plat_file *plat_file_open(const char *path, int write)
+{
+    char cand[3][320];
+    const char *b;
+    int i;
+    if (!path || !*path) return NULL;
+    snprintf(cand[0], sizeof cand[0], "%s", path);
+    snprintf(cand[1], sizeof cand[1], "%s/%s", ps3_root(), path);
+    b = strrchr(path, '/');
+    b = b ? b + 1 : path;
+    snprintf(cand[2], sizeof cand[2], "%s/PS2/%s", ps3_root(), b);
+    for (i = 0; i < 3; i++) {
+        s32 fd = -1;
+        if (sysLv2FsOpen(cand[i], write ? (SYS_O_WRONLY | SYS_O_CREAT | SYS_O_TRUNC) : SYS_O_RDONLY,
+                         &fd, 0666, NULL, 0) == 0 && fd >= 0) {
+            plat_file *pf = (plat_file *)malloc(sizeof *pf);
+            sysFSStat st;
+            if (!pf) { sysLv2FsClose(fd); return NULL; }
+            pf->fd = fd;
+            pf->size = (sysLv2FsFStat(fd, &st) == 0) ? (long)st.st_size : 0;
+            return pf;
+        }
+    }
+    return NULL;
+}
+int plat_file_read(plat_file *f, void *buf, int n)
+{
+    u64 got = 0;
+    if (!f || n < 0) return -1;
+    if (sysLv2FsRead(f->fd, buf, (u64)n, &got) != 0) return -1;
+    return (int)got;
+}
+int plat_file_write(plat_file *f, const void *buf, int n)
+{
+    u64 put = 0;
+    if (!f || n < 0) return -1;
+    if (sysLv2FsWrite(f->fd, buf, (u64)n, &put) != 0) return -1;
+    return (int)put;
+}
+long plat_file_seek(plat_file *f, long off, int whence)
+{
+    u64 pos = 0;
+    if (!f) return -1;
+    if (sysLv2FsLSeek64(f->fd, (u64)(s64)off, whence, &pos) != 0) return -1;
+    return (long)pos;
+}
+long plat_file_size(plat_file *f) { return f ? f->size : -1; }
+void plat_file_close(plat_file *f) { if (f) { sysLv2FsClose(f->fd); free(f); } }
 
 int plat_data_present(void)
 {
@@ -139,64 +197,19 @@ int plat_data_present(void)
 int plat_frame_goal(int def)
 {
     int goal = plat_data_present() ? 3000 : def;
-    FILE *f = fopen("/dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.cfg", "rb");
+    int frames = 0;
+    plat_file *f = plat_file_open("cvs2_bench.cfg", 0);
     if (f) {
         char line[128];
-        while (fgets(line, sizeof line, f)) {
-            int v;
-            if (sscanf(line, "frames=%d", &v) == 1 && v > 0) goal = v;
+        int n = plat_file_read(f, line, (int)sizeof line - 1);
+        plat_file_close(f);
+        if (n > 0) {
+            line[n] = 0;
+            if (sscanf(line, "frames=%d", &frames) == 1 && frames > 0) goal = frames;
         }
-        fclose(f);
     }
     return goal;
 }
-
-const char *plat_cd_image(void)
-{
-    static char p[200];
-    if (!p[0]) snprintf(p, sizeof p, "%s/PS2/disc.iso", ps3_root());
-    return p;
-}
-
-plat_file *plat_file_open(const char *path, int write)
-{
-    char p[320];
-    const char *mode = write ? "wb" : "rb";
-    const char *b;
-    FILE *f;
-    if (!path || !*path) return NULL;
-    f = fopen(path, mode);
-    if (!f) { snprintf(p, sizeof p, "%s/%s", ps3_root(), path); f = fopen(p, mode); }
-    if (!f) {
-        b = strrchr(path, '/');
-        b = b ? b + 1 : path;
-        snprintf(p, sizeof p, "%s/PS2/%s", ps3_root(), b);
-        f = fopen(p, mode);
-    }
-    if (!f) return NULL;
-    plat_file *pf = (plat_file *)malloc(sizeof *pf);
-    if (!pf) { fclose(f); return NULL; }
-    pf->f = f;
-    return pf;
-}
-int plat_file_read(plat_file *f, void *buf, int n) { return f ? (int)fread(buf, 1, (size_t)n, f->f) : -1; }
-int plat_file_write(plat_file *f, const void *buf, int n) { return f ? (int)fwrite(buf, 1, (size_t)n, f->f) : -1; }
-long plat_file_seek(plat_file *f, long off, int whence)
-{
-    if (!f) return -1;
-    return fseek(f->f, off, whence) == 0 ? ftell(f->f) : -1;
-}
-long plat_file_size(plat_file *f)
-{
-    long cur, end;
-    if (!f) return -1;
-    cur = ftell(f->f);
-    fseek(f->f, 0, SEEK_END);
-    end = ftell(f->f);
-    fseek(f->f, cur, SEEK_SET);
-    return end;
-}
-void plat_file_close(plat_file *f) { if (f) { fclose(f->f); free(f); } }
 
 int plat_should_quit(void) { return 0; }
 void plat_request_quit(void) {}

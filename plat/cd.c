@@ -18,12 +18,13 @@
 #include "runtime.h"
 #include "plat.h"
 #include "cd.h"
+#include "plat.h"
 
 #define SECTOR 2048
 #define MAXCACHE 1024
 #define MAXDEPTH 5
 
-static FILE *iso;
+static plat_file *iso;
 static int iso_state;                 /* 0 sin probar, 1 abierta, -1 no hay */
 static uint32_t root_lba, root_len;
 
@@ -68,15 +69,15 @@ void cd_open(void)
     int i;
     if (iso_state) return;
     iso_state = -1;
-    { const char *p = plat_cd_image(); if (p && *p) iso = fopen(p, "rb"); }
-    { const char *p = getenv("CVS2_ISO"); if (!iso && p && *p) iso = fopen(p, "rb"); }
-    for (i = 0; !iso && defs[i]; i++) iso = fopen(defs[i], "rb");
+    { const char *p = plat_cd_image(); if (p && *p) iso = plat_file_open(p, 0); }
+    { const char *p = getenv("CVS2_ISO"); if (!iso && p && *p) iso = plat_file_open(p, 0); }
+    for (i = 0; !iso && defs[i]; i++) iso = plat_file_open(defs[i], 0);
     if (!iso) { plat_log("cd: sin imagen ISO (define CVS2_ISO)\n"); return; }
-    if (fseek(iso, 16L * SECTOR, SEEK_SET) != 0 ||
-        fread(pvd, 1, SECTOR, iso) != (size_t)SECTOR ||
+    if (plat_file_seek(iso, 16L * SECTOR, 0) < 0 ||
+        plat_file_read(iso, pvd, SECTOR) != SECTOR ||
         memcmp(pvd + 1, "CD001", 5) != 0) {
         plat_log("cd: la imagen no parece ISO9660\n");
-        fclose(iso);
+        plat_file_close(iso);
         iso = NULL;
         return;
     }
@@ -90,7 +91,7 @@ int cd_is_open(void) { return iso != NULL; }
 
 void cd_close(void)
 {
-    if (iso) { fclose(iso); iso = NULL; }
+    if (iso) { plat_file_close(iso); iso = NULL; }
     iso_state = -1;
 }
 
@@ -102,8 +103,8 @@ static uint8_t *dir_load(uint32_t lba, uint32_t len, uint32_t *out_len)
     if (!iso || !n || n > (4u << 20)) return NULL;
     d = (uint8_t *)malloc(n);
     if (!d) return NULL;
-    if (fseek(iso, (long)lba * SECTOR, SEEK_SET) != 0 ||
-        fread(d, 1, n, iso) != (size_t)n) {
+    if (plat_file_seek(iso, (long)lba * SECTOR, 0) < 0 ||
+        plat_file_read(iso, d, (int)n) != (int)n) {
         free(d);
         return NULL;
     }
@@ -271,8 +272,9 @@ int cd_hle(const char *name)
         cd_open();
         if (!iso || nsect <= 0) { ret(0); return 1; }
         want = (size_t)nsect * SECTOR;
-        if (fseek(iso, (long)lba * SECTOR, SEEK_SET) != 0) { ret(0); return 1; }
-        got = fread(buf, 1, want, iso);
+        if (plat_file_seek(iso, (long)lba * SECTOR, 0) < 0) { ret(0); return 1; }
+        got = (size_t)plat_file_read(iso, buf, (int)want);
+        if ((long)got < 0) got = 0;
         if (got < want) memset(buf + got, 0, want - got);
         ret(1);
         return 1;
