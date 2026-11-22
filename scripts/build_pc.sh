@@ -12,7 +12,7 @@ scripts/dk sh -c "gcc -O1 -std=gnu99 -fno-strict-aliasing \
   -Wno-unused-variable -Wno-unused-label -Wno-unused-function \
   -Wno-unused-but-set-variable -Wno-missing-field-initializers \
   -DCVS2_ROOT='\"/src\"' \
-  -o build/cvs2_pc build/emit_c/src/*.o plat/pc/*.c plat/dma.c plat/adxf.c -lm"
+  -o build/cvs2_pc build/emit_c/src/*.o plat/pc/*.c plat/dma.c plat/adxf.c plat/pad.c -lm"
 echo "binario: build/cvs2_pc"
 echo "ejecutando con timeout ${TIMEOUT}s ..."
 scripts/dk timeout "$TIMEOUT" ./build/cvs2_pc

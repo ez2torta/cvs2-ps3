@@ -20,6 +20,7 @@
 #include "plat.h"
 #include "dma.h"
 #include "adxf.h"
+#include "pad.h"
 
 #ifndef CVS2_ROOT
 #define CVS2_ROOT "."
@@ -311,7 +312,7 @@ void plat_hle_call(const char *name, uint32_t addr)
         if (!strcmp(name, "sceCtrlReadBufferPositive") && r[4] && r[4] + 64 < GUEST_SIZE) memset(M + r[4], 0, 64);
         setret(0); return;
     }
-    if (!strncmp(name, "scePad", 6)) { setret(0); return; }
+    if (pad_hle(name)) return;
     if (!strncmp(name, "sceAudio", 8)) { setret(0); return; }
     if (!strncmp(name, "sceRtc", 6)) { setret(0); return; }
 
@@ -352,13 +353,36 @@ void plat_leak(uint32_t addr, uint64_t before, uint64_t after)
     fflush(stderr);
 }
 
+static uint32_t vblank_handler;
+uint32_t plat_vblank_fn;
+
+void plat_set_intc(int cause, uint32_t handler)
+{
+    if (cause == 2) vblank_handler = handler;
+}
+
+void plat_invoke_vblank(void)
+{
+    uint32_t h = vblank_handler ? vblank_handler : plat_vblank_fn;
+    if (!h) return;
+    uint64_t sr[32], shi = hi, slo = lo, shi1 = hi1, slo1 = lo1;
+    uint32_t sf[32], sa[2], sfcr = fcr31;
+    int scc = cc;
+    memcpy(sr, r, sizeof sr); memcpy(sf, fpr, sizeof sf); sa[0] = facc[0]; sa[1] = facc[1];
+    r[4] = 2; r[31] = 0xdeadbeefu;
+    guest_call(h);
+    memcpy(r, sr, sizeof sr); hi = shi; lo = slo; hi1 = shi1; lo1 = slo1;
+    memcpy(fpr, sf, sizeof sf); facc[0] = sa[0]; facc[1] = sa[1]; fcr31 = sfcr; cc = scc;
+}
+
 uint64_t plat_frames;
 void plat_frame(void)
 {
+    plat_invoke_vblank();
     plat_frames++;
     if (plat_verbose && (plat_frames % 60) == 1)
-        fprintf(stderr, "[frame] %llu calls=%llu\n", (unsigned long long)plat_frames,
-                (unsigned long long)guest_calls);
+        fprintf(stderr, "[frame] %llu calls=%llu fn=%08x ra=%08x\n", (unsigned long long)plat_frames,
+                (unsigned long long)guest_calls, plat_last_fn, (uint32_t)r[31]);
     if (plat_verbose && ((plat_frames % 600) == 120)) {
         char b[512];
         dma_report(b, sizeof b);

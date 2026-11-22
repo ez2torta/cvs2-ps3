@@ -1,0 +1,128 @@
+/* HLE de pad (libpad) con guion de entrada (equivalente a upstream/src/pad.c).
+ *
+ * El guion es el formato de upstream/notes/input_*.txt:
+ *   @ 180:L 225:X 700:S 800:S ...
+ * Cada evento es frame:teclas[:hold[:periodo[:hasta]]].  Se carga desde
+ * CVS2_INPUT (x86) o desde un fichero del dispositivo (PS3, pendiente).
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "runtime.h"
+#include "plat.h"
+#include "pad.h"
+
+extern uint64_t plat_frames;
+
+#define MAXEV 1024
+
+static struct { int frame, hold, period, until, port; uint16_t keys; } ev[MAXEV];
+static int nev;
+
+static uint16_t key_of(char c)
+{
+    switch (c) {
+    case 'L': return 0x0080;       /* LEFT  */
+    case 'R': return 0x0020;       /* RIGHT */
+    case 'U': return 0x0010;       /* UP    */
+    case 'D': return 0x0040;       /* DOWN  */
+    case 'X': return 0x4000;       /* CROSS */
+    case 'O': return 0x2000;       /* CIRCLE*/
+    case 'S': return 0x0008;       /* START */
+    case 'T': return 0x1000;       /* TRIANGLE */
+    case 'Q': return 0x8000;       /* SQUARE */
+    case 'l': return 0x0400;       /* L1 */
+    case 'r': return 0x0800;       /* R1 */
+    case 'E': return 0x0001;       /* SELECT */
+    }
+    return 0;
+}
+
+void pad_load(const char *path)
+{
+    FILE *f;
+    char b[16384];
+    if (!path || !*path) return;
+    f = fopen(path, "rb");
+    if (!f) { plat_log("pad: no puedo abrir %s\n", path); return; }
+    int len = (int)fread(b, 1, sizeof b - 1, f);
+    fclose(f);
+    if (len < 0) len = 0;
+    b[len] = 0;
+    nev = 0;
+    char *q = b;
+    if (*q == '@') q++;
+    while (*q && nev < MAXEV) {
+        while (*q == ' ' || *q == '\n' || *q == '\r' || *q == '\t') q++;
+        if (!*q) break;
+        ev[nev].frame = atoi(q);
+        while (*q && *q != ':' && *q > ' ') q++;
+        ev[nev].hold = 4;
+        ev[nev].period = 0;
+        ev[nev].until = 0;
+        ev[nev].port = 0;
+        ev[nev].keys = 0;
+        if (*q == ':') {
+            for (q++; *q > ' ' && *q != ':'; q++) {
+                if (*q == '2') ev[nev].port = 1;
+                ev[nev].keys |= key_of(*q);
+            }
+            if (*q == ':') {
+                int h = 4, pe = 0, un = 0;
+                sscanf(q + 1, "%d:%d:%d", &h, &pe, &un);
+                ev[nev].hold = h > 0 ? h : 1;
+                ev[nev].period = pe;
+                ev[nev].until = un;
+                while (*q > ' ') q++;
+            }
+        }
+        nev++;
+    }
+    plat_log("pad: %d eventos de %s\n", nev, path);
+}
+
+static uint32_t keys_now(int port)
+{
+    uint32_t k = 0;
+    int fr = (int)plat_frames;
+    for (int i = 0; i < nev; i++) {
+        if (ev[i].port != port || fr < ev[i].frame) continue;
+        int d = fr - ev[i].frame;
+        if (ev[i].period > 0) {
+            if (ev[i].until && fr >= ev[i].until) continue;
+            d %= ev[i].period;
+        }
+        if (d < ev[i].hold) k |= ev[i].keys;
+    }
+    return k;
+}
+
+int pad_hle(const char *name)
+{
+    if (!strcmp(name, "scePadGetState")) { r[2] = 6; return 1; }
+    if (!strcmp(name, "scePadInfoMode")) { r[2] = (r[6] == 1) ? 4 : 0; return 1; }
+    if (!strcmp(name, "scePadRead")) {
+        int port = (int)r[4];
+        uint32_t buf = (uint32_t)r[6];
+        uint32_t k = keys_now(port);
+        if (getenv("CVS2_PAD_DEBUG") && k) fprintf(stderr, "[pad] frame=%llu port=%d keys=%04x\n", (unsigned long long)plat_frames, port, k);
+        uint16_t b = (uint16_t)~k;
+        uint8_t *p = M + buf;
+        memset(p, 0, 32);
+        p[0] = 0;
+        p[1] = 0x41;
+        p[2] = (uint8_t)(b & 0xff);
+        p[3] = (uint8_t)(b >> 8);
+        p[4] = p[5] = p[6] = p[7] = 0x80;
+        r[2] = 32;
+        return 1;
+    }
+    if (!strcmp(name, "scePadGetSlotMax") || !strcmp(name, "scePadGetPortMax")) { r[2] = 1; return 1; }
+    if (!strcmp(name, "scePadGetModVersion")) { r[2] = 0x0200; return 1; }
+    if (!strcmp(name, "scePadInit") || !strcmp(name, "scePadPortOpen") ||
+        !strcmp(name, "scePadSetMainMode") || !strcmp(name, "scePadSetActAlign") ||
+        !strcmp(name, "scePadEnterPressMode")) { r[2] = 1; return 1; }
+    if (!strncmp(name, "scePad", 6) || !strncmp(name, "sceCtrl", 7)) { r[2] = 0; return 1; }
+    return 0;
+}

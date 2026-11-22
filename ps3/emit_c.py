@@ -87,6 +87,21 @@ def main():
     for f in funcs:
         name = 'fn_%08x' % f.a
         protos.append('void %s(void);' % name)
+        if f.name in ('AddIntcHandler', 'AddIntcHandler2'):
+            code = ('void %s(void) { plat_set_intc((int)r[4], (uint32_t)r[5]); r[2] = r[4]; }\n' % name)
+            emitted.append((f, code)); stats['emitted'] += 1; stats['lines'] += 1; stats['bytes'] += len(code)
+            continue
+        if f.name == 'RemoveIntcHandler':
+            code = ('void %s(void) { if ((int)r[4] == 2) plat_set_intc(2, 0); r[2] = 0; }\n' % name)
+            emitted.append((f, code)); stats['emitted'] += 1; stats['lines'] += 1; stats['bytes'] += len(code)
+            continue
+        if f.name == 'flPS2DmaAddQueue':
+            code = ('void %s(void) { dma_add_queue((uint32_t)r[4], (uint32_t)r[5]); r[2] = 0; }\n' % name)
+            emitted.append((f, code))
+            stats['emitted'] += 1
+            stats['lines'] += code.count('\n')
+            stats['bytes'] += len(code)
+            continue
         if f.hle:
             stats['hle'] += 1
             nm = f.cname or ('anon_%x' % f.a)
@@ -98,13 +113,6 @@ def main():
             continue
         if f.name == 'flPS2DmaWait':
             code = ('void %s(void) { dma_flush(); wr32(0x45ed84u, 0); wr32(0x45edb4u, 0); r[2] = 1; }\n' % name)
-            emitted.append((f, code))
-            stats['emitted'] += 1
-            stats['lines'] += code.count('\n')
-            stats['bytes'] += len(code)
-            continue
-        if f.name == 'flPS2DmaAddQueue':
-            code = ('void %s(void) { dma_add_queue((uint32_t)r[4], (uint32_t)r[5]); r[2] = 0; }\n' % name)
             emitted.append((f, code))
             stats['emitted'] += 1
             stats['lines'] += code.count('\n')

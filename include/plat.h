@@ -21,6 +21,10 @@ extern int plat_verbose;
 void plat_status(const char *msg);
 void plat_start_watchdog(void);
 
+/* --- interrupciones ------------------------------------------------------ */
+void plat_set_intc(int cause, uint32_t handler);   /* AddIntcHandler */
+void plat_invoke_vblank(void);                     /* ejecuta el handler del cause 2 */
+
 /* --- tiempo -------------------------------------------------------------- */
 uint64_t plat_time_us(void);          /* monotono, microsegundos */
 void     plat_sleep_us(uint64_t us);

@@ -13,6 +13,7 @@
 #include "runtime.h"
 #include "plat.h"
 #include "gfx.h"
+#include "pad.h"
 
 extern uint32_t plat_last_fn;
 extern uint32_t plat_last_pc;
@@ -110,6 +111,9 @@ int main(int argc, char **argv)
 
     M = calloc(1, GUEST_SIZE);
     if (!M) { fprintf(stderr, "sin memoria para el guest\n"); return 1; }
+    pad_load(getenv("CVS2_INPUT"));
+    { const char *v = getenv("CVS2_VBLANK_FN"); extern uint32_t plat_vblank_fn;
+      plat_vblank_fn = v ? (uint32_t)strtoul(v, 0, 16) : 0; }
     { const char *w = getenv("CVS2_WATCH"); plat_watch_addr = w ? (uint32_t)strtoul(w, 0, 16) : 0;
       const char *s = getenv("CVS2_WATCH_SIZE"); plat_watch_size = s ? (uint32_t)strtoul(s, 0, 0) : 4; }
     SCRATCH = getenv("CVS2_SCRATCH_OLD") ? M : scratch_mem;
