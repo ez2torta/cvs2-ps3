@@ -268,8 +268,14 @@ void plat_hle_call(const char *name, uint32_t addr)
     if (!strncmp(name, "sceSif", 6)) return;
 
     /* Con datos del usuario presentes se usan las capas reales; si no, se
-     * mantiene el comportamiento de stub de v13/v14. */
-    if (adxf_has_data()) {
+     * mantiene el comportamiento de stub de v13/v14.  OJO: la condicion es
+     * "hay ficheros en disco", no "hay particiones cargadas" (al principio no
+     * hay ninguna, y con adxf_has_data() nunca se llegaria a cargarlas). */
+    { static int have_data = -1;
+      if (have_data < 0) have_data = plat_data_present();
+      if (have_data) {
+        static int cd_inited;
+        if (!cd_inited) { cd_open(); cd_inited = 1; }
         if (cd_is_open() && cd_hle(name)) return;
         if (!strncmp(name, "sceMc", 5)) {
             if (!strcmp(name, "sceMcInit") || !strcmp(name, "sceMcEnd")) { setret(0); return; }
@@ -284,6 +290,7 @@ void plat_hle_call(const char *name, uint32_t addr)
             return;
         }
         if (adxf_hle(name)) return;
+      }
     }
     if (!strncmp(name, "sceCd", 5)) return;
 
