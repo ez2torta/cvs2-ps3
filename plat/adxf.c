@@ -212,6 +212,8 @@ int adxf_hle(const char *name)
         adxf_t *h = of_handle((uint32_t)r[4]);
         int nsct = (int)r[5];
         uint32_t buf = (uint32_t)r[6];
+        plat_log("adxf: ReadNw h=%s pt=%d fl=%d pos=%u nsct=%d buf=%08x\n", h ? (h->f ? "ok" : "sinf") : "NULL",
+                 h ? h->ptid : -1, h ? h->flid : -1, h ? h->pos : 0, nsct, buf);
         if (!h || !h->f) { ret(0); return 1; }
         int total = (int)((h->size + 2047u) / 2048u);
         if ((int)h->pos + nsct > total) nsct = total - (int)h->pos;
@@ -231,6 +233,7 @@ int adxf_hle(const char *name)
         if (getenv("CVS2_IO"))
             fprintf(stderr, "[adxf] read pt=%d fl=%d off=%u sct=%d buf=%08x n=%d got=%d\n",
                     h->ptid, h->flid, off, nsct, buf, n, got);
+        plat_log("adxf: read got=%d de n=%d\n", got, n);
         if (got < 0) { h->stat = 4; ret(0); return 1; }
         h->pos += (uint32_t)nsct;
         h->stat = 3;
