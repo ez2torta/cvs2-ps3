@@ -253,3 +253,19 @@ scripts/dk sh -c "gcc -O1 -std=gnu99 -fno-strict-aliasing -Ibuild/emit_c/include
   plat/dma.c plat/adxf.c plat/pad.c plat/cd.c -lm"
 CVS2_INPUT=upstream/notes/input_to_match.txt scripts/dk ./build/cvs2_pc
 ```
+
+## flTransSS: la tabla llega vacia (nota 2026-11-23, bench v31)
+
+- En PS3 el "cuelgue" del frame 3146 no es un cuelgue: la tabla de la transicion
+  (base 0x013666c0) esta a cero, asi que flTransSS llama al LZSS (fn_00122cd0) con
+  r5 == r6 (rango vacio). El bucle es do-while y da la vuelta a 2^32 bytes: en x86
+  tarda segundos, en la PPU mas de los 20 s del watchdog.
+- scripts/diag_trans.sh (CVS2_DIAG_TRANS=1) ahora tambien sale del LZSS si r6 <= r5.
+  Sigue siendo diagnostico, no el port.
+- Sin resolver: quien debe escribir 0x013666c0. Ningun wr16/wr32 del guest toca esa
+  zona (CVS2_WATCH=013666c0), asi que lo rellena una lectura HLE (ADXF/CD) o un wr8.
+  Justo antes (frame 3143) el juego abre pt=1 fl=2 (452416 B) y fl=3 (495616 B):
+  candidatos. Siguiente paso: ejecutar el PC con CVS2_IO=1 hasta el frame 3143 y
+  ver a que buf van esas lecturas.
+- v32 (con el LZSS parcheado) esta compilado en build/ps3_bench/cvs2_bench.pkg pero
+  no se pudo subir: la PS3 estaba apagada.

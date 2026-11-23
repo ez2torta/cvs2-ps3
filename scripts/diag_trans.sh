@@ -45,6 +45,16 @@ wr32(ADDR(29,272), (uint32_t)r[2]);
         open(p, 'w').write(s)
         patched += 1
     break
+# DIAG: LZSS (fn_00122cd0) con rango vacio (tabla de transicion sin cargar):
+# el do-while daria la vuelta a 2^32 bytes; en la PPU pasa de 20 s y salta el watchdog.
+for p in glob.glob('build/emit_c/src/fn_*.c'):
+    s = open(p).read()
+    old = 'plat_check_sp(0x00122cd0);\ngoto L00122cd0;'
+    if 'void fn_00122cd0(void)' in s and old in s:
+        s = s.replace(old, 'plat_check_sp(0x00122cd0);\nif ((uint32_t)r[6] <= (uint32_t)r[5]) { plat_ret_pc(0x00122d64); return; }   /* DIAG */\ngoto L00122cd0;', 1)
+        open(p, 'w').write(s)
+        sys.stderr.write('diag_trans: LZSS parcheado\n')
+        break
 if not patched:
     sys.stderr.write('diag_trans: no encontrado fn_001219d0 (¿ya parcheado?)\n')
     sys.exit(0)
