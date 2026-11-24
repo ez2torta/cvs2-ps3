@@ -772,6 +772,7 @@ void gs_path1(const uint32_t *mem, int addr)
     int guard = 0;
     if (!gsw_enabled) return;
     { static int d; if (d++ < 4) { plat_log("KICK addr=%d:", addr); for (int k = 0; k < 8; k++) plat_log(" [%08x %08x %08x %08x]", mem[((addr + k) & 0x3ff) * 4], mem[((addr + k) & 0x3ff) * 4 + 1], mem[((addr + k) & 0x3ff) * 4 + 2], mem[((addr + k) & 0x3ff) * 4 + 3]); plat_log("\n"); } }
+    { static int dd; extern void vu1_dump(int, int); extern uint64_t plat_frames; if (getenv("CVS2_VIFLOG") && addr == 203 && plat_frames >= 900 && dd++ == 1) { plat_log("VU1 DUMP kick 203\n"); vu1_dump(0, 24); vu1_dump(203, 12); vu1_dump(500, 16); } }
     gif_p1.nloop = 0;
     for (;;) {
         u32 q[4];
@@ -1006,6 +1007,7 @@ void gsw_frame(void)
     if (sdl_present) sdl_present();
     if (gsw_autoclear && lastfb.valid)
         for (int y = 0; y < 224; y++) for (int x = 0; x < 640; x++) px_put((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y, 0, 0xffffffffu);
+    { extern struct { int runs, instr, xgkick, badop, bail; } vu1_st; if ((plat_frames % 60) == 0) plat_log("vu1: runs=%d instr=%d xgkick=%d badop=%d bail=%d\n", vu1_st.runs, vu1_st.instr, vu1_st.xgkick, vu1_st.badop, vu1_st.bail); }
     if ((plat_frames % 60) == 0)
         plat_log("gs: types p%u l%u ls%u t%u ts%u tf%u s%u tzero=%u\n", ptype[0], ptype[1], ptype[2], ptype[3], ptype[4], ptype[5], ptype[6], tri_zero);
     if ((plat_frames % 60) == 0)

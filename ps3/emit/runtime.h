@@ -228,8 +228,26 @@ static inline void divu1_32(uint32_t a, uint32_t b)
     lo1 = gse32(a / b); hi1 = gse32(a % b);
 }
 
-static inline float ff(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
-static inline uint32_t fb(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+/* FPU del EE: sin inf/NaN (exponente 255 = numero maximo), denormales a cero.
+ * Lectura y escritura normalizan, para que 1/0, 0/0 o sqrt(-x) den ±FLT_MAX como en PS2. */
+static inline float ff(uint32_t u)
+{
+    float f;
+    uint32_t e = u & 0x7f800000u;
+    if (e == 0x7f800000u) u = (u & 0x80000000u) | 0x7f7fffffu;
+    else if (e == 0) u &= 0x80000000u;
+    memcpy(&f, &u, 4);
+    return f;
+}
+static inline uint32_t fb(float f)
+{
+    uint32_t u, e;
+    memcpy(&u, &f, 4);
+    e = u & 0x7f800000u;
+    if (e == 0x7f800000u) return (u & 0x80000000u) | 0x7f7fffffu;
+    if (e == 0) return u & 0x80000000u;
+    return u;
+}
 static inline void fpu_setcc(int v)
 {
     cc = v ? 1 : 0;

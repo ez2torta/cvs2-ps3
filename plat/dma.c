@@ -102,14 +102,17 @@ static void vif_payload(const uint32_t *p, int n)
     case 0x31: dma_stat.vif_stcol++; if (dma_gs_on) vu1_stcol(p); break;
     case 0x4a: dma_stat.vif_mpg++; dma_stat.vif_mpg_words += (uint32_t)n;
                for (int i = 0; i < n; i++) dump32(p[i]);
-               if (dma_gs_on) vu1_mpg(vif.imm, p, n / 2);
+               if (dma_gs_on) { static int pl; if (getenv("CVS2_VIFLOG") && pl++ < 20) fprintf(stderr, "VIF MPG imm=%04x n=%d\n", vif.imm, n); vu1_mpg(vif.imm, p, n / 2); }
                break;
     case 0x50:
     case 0x51: dma_stat.vif_direct += (uint32_t)n / 4; if (dma_gs_on) gsw_gif_words(2, p, n & ~3); break;
     default:
         if (vif.cmd >= 0x60) {
             dma_stat.vif_unpack[vif.cmd & 15]++;
-            if (dma_gs_on) vu1_unpack(vif.cmd, vif.imm, vif.num, p);
+            if (dma_gs_on) {
+                extern uint64_t plat_frames; static int ul; if (getenv("CVS2_VIFLOG") && plat_frames >= 900 && ul++ < 40) fprintf(stderr, "VIF UNPACK cmd=%02x imm=%04x num=%d n=%d [%08x %08x %08x %08x]\n", vif.cmd, vif.imm, vif.num, n, p[0], n > 1 ? p[1] : 0, n > 2 ? p[2] : 0, n > 3 ? p[3] : 0);
+                vu1_unpack(vif.cmd, vif.imm, vif.num, p);
+            }
         }
         else dma_stat.vif_other++;
         break;
@@ -147,12 +150,15 @@ static void vif_word(uint32_t w)
     case 0x50:
     case 0x51: vif.left = (vif.imm ? vif.imm : 65536) * 4; if (vif.left > 262144) vif.left = 262144; vif.bufn = 0; break;
     case 0x01: case 0x02: case 0x03: case 0x04: case 0x05:
-        if (dma_gs_on) vu1_vifcode(vif.cmd, vif.imm);
+        if (dma_gs_on) { extern uint64_t plat_frames; static int vl; if (getenv("CVS2_VIFLOG") && plat_frames >= 900 && vl++ < 30) fprintf(stderr, "VIF CODE %02x imm=%04x\n", vif.cmd, vif.imm); vu1_vifcode(vif.cmd, vif.imm); }
         break;
     case 0x14:
     case 0x15:
     case 0x17: dma_stat.vif_mscal++;
-        if (dma_gs_on) vu1_mscal(vif.cmd == 0x17 ? -1 : vif.imm);
+        if (dma_gs_on) {
+            extern uint64_t plat_frames; static int ml; if (getenv("CVS2_VIFLOG") && plat_frames >= 900 && ml++ < 40) fprintf(stderr, "VIF MSCAL cmd=%02x imm=%04x\n", vif.cmd, vif.imm);
+            vu1_mscal(vif.cmd == 0x17 ? -1 : vif.imm);
+        }
         break;
     default: break;
     }

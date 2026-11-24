@@ -171,9 +171,9 @@ def emit_insn(i, out):
         B = 'fpr[%d]' % ft
         D = 'fpr[%d]' % fd
         if i.x == 4:
-            out.append('%s = fb(sqrtf(ff(%s)));' % (D, B))
+            out.append('%s = fb(sqrtf(fabsf(ff(%s))));' % (D, B))
         elif i.x == 22:
-            out.append('%s = fb(ff(%s) / sqrtf(ff(%s)));' % (D, A, B))
+            out.append('%s = fb(ff(%s) / sqrtf(fabsf(ff(%s))));' % (D, A, B))
         elif i.x in (24, 25, 26):
             opn = {24: '+', 25: '-', 26: '*'}[i.x]
             out.append('%s = fb(ff(%s) %s ff(%s));' % (D, A, opn, B))
