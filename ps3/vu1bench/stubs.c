@@ -12,7 +12,7 @@ zseg_t zseg_lo[256], zseg_hi[4];
 struct g3lastfast g3_lastfast;
 
 #ifndef __PPU__
-void rt_log(const char *fmt, ...)
+__attribute__((weak)) void rt_log(const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
@@ -33,7 +33,6 @@ int rt_zone_pf(int c) { (void)c; return 0; }
 int rt_zone_sw(int z) { (void)z; return -1; }
 void rt_zone_back(int o) { (void)o; }
 
-void gs_path1(const u32_ *mem, int addr) { (void)mem; (void)addr; }
 int gs_layer_no(void) { return 0; }
 void gs_r14_regs(u64_ *o) { (void)o; }
 void gs_dstale_setadc(int a0, int a1) { (void)a0; (void)a1; }

@@ -18,6 +18,7 @@
 
 #include "runtime.h"
 #include "flnative.h"
+#include "gs_soft.h"
 #include "plat.h"
 #include "dma.h"
 #include "adxf.h"
@@ -420,6 +421,7 @@ void plat_frame(void)
 {
     plat_invoke_vblank();
     plat_frames++;
+    gsw_frame();
     if (plat_verbose && (plat_frames % 60) == 1)
         fprintf(stderr, "[frame] %llu calls=%llu fn=%08x ra=%08x\n", (unsigned long long)plat_frames,
                 (unsigned long long)guest_calls, plat_last_fn, (uint32_t)r[31]);

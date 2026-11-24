@@ -1,0 +1,931 @@
+/* GS (Graphics Synthesizer) de la PS2 por software.
+ *
+ * Consume paquetes GIF (PATH1 = XGKICK de VU1, PATH2 = VIF1 DIRECT, PATH3 =
+ * DMA canal 2), mantiene los registros del GS y su memoria local de 4 MB con
+ * la disposicion real de paginas/bloques, y rasteriza en esa memoria.  No es
+ * rapido ni exacto al ciclo: sirve para ver lo que dibuja el juego (volcado a
+ * PNG) y para validar la cadena VIF1 -> VU1 -> GIF -> GS antes del backend RSX.
+ *
+ * Solo opera con valores numericos (uint32/float), asi que es igual en x86
+ * little-endian y en la PPU big-endian; la memoria local se toca byte a byte.
+ */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <math.h>
+#include "plat.h"
+#include "gs_soft.h"
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+
+#define VRAM_SIZE (4u << 20)
+static u8 vram[VRAM_SIZE];
+
+int gsw_enabled;            /* procesar paquetes */
+int gsw_raster = 1;         /* rasterizar (si no, solo se actualizan registros y transferencias) */
+struct gsw_stats gsw_st;
+
+/* ------------------------------------------------------------ tablas ---- */
+static const u8 blk32[4][8] = {
+    { 0,  1,  4,  5, 16, 17, 20, 21}, { 2,  3,  6,  7, 18, 19, 22, 23},
+    { 8,  9, 12, 13, 24, 25, 28, 29}, {10, 11, 14, 15, 26, 27, 30, 31} };
+static const u8 blk32z[4][8] = {
+    {24, 25, 28, 29,  8,  9, 12, 13}, {26, 27, 30, 31, 10, 11, 14, 15},
+    {16, 17, 20, 21,  0,  1,  4,  5}, {18, 19, 22, 23,  2,  3,  6,  7} };
+static const u8 blk16[8][4] = {
+    { 0,  2,  8, 10}, { 1,  3,  9, 11}, { 4,  6, 12, 14}, { 5,  7, 13, 15},
+    {16, 18, 24, 26}, {17, 19, 25, 27}, {20, 22, 28, 30}, {21, 23, 29, 31} };
+static const u8 blk16s[8][4] = {
+    { 0,  2, 16, 18}, { 1,  3, 17, 19}, { 8, 10, 24, 26}, { 9, 11, 25, 27},
+    { 4,  6, 20, 22}, { 5,  7, 21, 23}, {12, 14, 28, 30}, {13, 15, 29, 31} };
+static const u8 blk16z[8][4] = {
+    {24, 26, 16, 18}, {25, 27, 17, 19}, {28, 30, 20, 22}, {29, 31, 21, 23},
+    { 8, 10,  0,  2}, { 9, 11,  1,  3}, {12, 14,  4,  6}, {13, 15,  5,  7} };
+static const u8 blk16sz[8][4] = {
+    {24, 26,  8, 10}, {25, 27,  9, 11}, {16, 18,  0,  2}, {17, 19,  1,  3},
+    {28, 30, 12, 14}, {29, 31, 13, 15}, {20, 22,  4,  6}, {21, 23,  5,  7} };
+/* T4 usa la misma tabla de bloques que 16 bits */
+
+/* Columnas de 8 bits: 4 columnas de 4 filas x 16 px dentro del bloque de 16x16.
+ * Patron base A (filas 0..3, valores 0..63); la columna c suma 64*c y las
+ * impares (1 y 3) tienen la mitad alta intercambiada (^32). */
+static const u8 col8_A[4][16] = {
+    {  0,  4, 16, 20, 32, 36, 48, 52,  2,  6, 18, 22, 34, 38, 50, 54},
+    {  8, 12, 24, 28, 40, 44, 56, 60, 10, 14, 26, 30, 42, 46, 58, 62},
+    { 33, 37, 49, 53,  1,  5, 17, 21, 35, 39, 51, 55,  3,  7, 19, 23},
+    { 41, 45, 57, 61,  9, 13, 25, 29, 43, 47, 59, 63, 11, 15, 27, 31} };
+static inline u32 col8f(int x, int y)
+{
+    u32 base = col8_A[y & 3][x & 15], c = (u32)(y >> 2) & 3;
+    return (c & 1) ? ((base + 64u * c) ^ 32u) : base + 64u * c;
+}
+
+/* Columnas de 4 bits (32 x 4 por columna): patron A4 (valores 0..127); la
+ * columna c suma 128*c y las impares tienen ^64.  Las filas 0..3 son las
+ * del patron A4; el resto se obtiene por regla (analogo al caso de 8 bits). */
+static const u16 col4_A[4][32] = {
+    {  0,  8, 32, 40, 64, 72, 96,104,  2, 10, 34, 42, 66, 74, 98,106,  4, 12, 36, 44, 68, 76,100,108,  6, 14, 38, 46, 70, 78,102,110},
+    { 16, 24, 48, 56, 80, 88,112,120, 18, 26, 50, 58, 82, 90,114,122, 20, 28, 52, 60, 84, 92,116,124, 22, 30, 54, 62, 86, 94,118,126},
+    { 65, 73, 97,105,  1,  9, 33, 41, 67, 75, 99,107,  3, 11, 35, 43, 69, 77,101,109,  5, 13, 37, 45, 71, 79,103,111,  7, 15, 39, 47},
+    { 81, 89,113,121, 17, 25, 49, 57, 83, 91,115,123, 19, 27, 51, 59, 85, 93,117,125, 21, 29, 53, 61, 87, 95,119,127, 23, 31, 55, 63} };
+
+static inline u32 col32(int x, int y) { return (u32)(((y >> 1) & 3) * 16 + ((x >> 1) & 3) * 4 + (y & 1) * 2 + (x & 1)); }
+static inline u32 col16(int x, int y)
+{   /* x 0..15, y 0..7 */
+    return (u32)(((x & 1) ^ ((y >> 2) & 1)) * 2 + ((x >> 1) & 3) * 8 + (x >> 3) + (y & 1) * 4 + ((y >> 1) & 3) * 32);
+}
+static inline u32 col4(int x, int y)
+{   /* x 0..31, y 0..15 */
+    u32 base = col4_A[y & 3][x & 31], c = (u32)(y >> 2) & 3;
+    return (c & 1) ? ((base + 128u * c) ^ 64u) : base + 128u * c;
+}
+
+/* direcciones: (palabra | halfword | byte | nibble) dentro de la memoria local */
+static inline u32 a32(u32 bp, u32 bw, int x, int y, const u8 (*blk)[8])
+{
+    u32 page = (u32)(y >> 5) * bw + (u32)(x >> 6);
+    return bp * 64u + page * 2048u + blk[(y >> 3) & 3][(x >> 3) & 7] * 64u + col32(x & 7, y & 7);
+}
+static inline u32 a16(u32 bp, u32 bw, int x, int y, const u8 (*blk)[4])
+{
+    u32 page = (u32)(y >> 6) * bw + (u32)(x >> 6);
+    return bp * 128u + page * 4096u + blk[(y >> 3) & 7][(x >> 4) & 3] * 128u + col16(x & 15, y & 7);
+}
+static inline u32 a8(u32 bp, u32 bw, int x, int y)
+{
+    u32 pgw = (bw + 1) >> 1; if (!pgw) pgw = 1;
+    u32 page = (u32)(y >> 6) * pgw + (u32)(x >> 7);
+    return bp * 256u + page * 8192u + blk32[(y >> 4) & 3][(x >> 4) & 7] * 256u + col8f(x & 15, y & 15);
+}
+static inline u32 a4(u32 bp, u32 bw, int x, int y)
+{
+    u32 pgw = (bw + 1) >> 1; if (!pgw) pgw = 1;
+    u32 page = (u32)(y >> 7) * pgw + (u32)(x >> 7);
+    return bp * 512u + page * 16384u + blk16[(y >> 4) & 7][(x >> 5) & 3] * 512u + col4(x & 31, y & 15);
+}
+
+static inline u32 ld32(u32 w) { const u8 *p = vram + ((w * 4u) & (VRAM_SIZE - 1)); return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+static inline void st32(u32 w, u32 v) { u8 *p = vram + ((w * 4u) & (VRAM_SIZE - 1)); p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
+static inline u32 ld16(u32 h) { const u8 *p = vram + ((h * 2u) & (VRAM_SIZE - 1)); return p[0] | (u32)p[1] << 8; }
+static inline void st16(u32 h, u32 v) { u8 *p = vram + ((h * 2u) & (VRAM_SIZE - 1)); p[0] = (u8)v; p[1] = (u8)(v >> 8); }
+
+enum { CT32 = 0, CT24 = 1, CT16 = 2, CT16S = 10, T8 = 0x13, T4 = 0x14, T8H = 0x1b, T4HL = 0x24, T4HH = 0x2c,
+       Z32 = 0x30, Z24 = 0x31, Z16 = 0x32, Z16S = 0x3a };
+
+static u32 px_get(int psm, u32 bp, u32 bw, int x, int y)
+{
+    if (!bw) bw = 1;
+    switch (psm) {
+    case CT32:  return ld32(a32(bp, bw, x, y, blk32));
+    case CT24:  return ld32(a32(bp, bw, x, y, blk32)) & 0xffffffu;
+    case CT16:  return ld16(a16(bp, bw, x, y, blk16));
+    case CT16S: return ld16(a16(bp, bw, x, y, blk16s));
+    case T8:    return vram[a8(bp, bw, x, y) & (VRAM_SIZE - 1)];
+    case T4:    { u32 n = a4(bp, bw, x, y); u8 b = vram[(n >> 1) & (VRAM_SIZE - 1)]; return (n & 1) ? b >> 4 : b & 15; }
+    case T8H:   return ld32(a32(bp, bw, x, y, blk32)) >> 24;
+    case T4HL:  return (ld32(a32(bp, bw, x, y, blk32)) >> 24) & 15;
+    case T4HH:  return ld32(a32(bp, bw, x, y, blk32)) >> 28;
+    case Z32:   return ld32(a32(bp, bw, x, y, blk32z));
+    case Z24:   return ld32(a32(bp, bw, x, y, blk32z)) & 0xffffffu;
+    case Z16:   return ld16(a16(bp, bw, x, y, blk16z));
+    case Z16S:  return ld16(a16(bp, bw, x, y, blk16sz));
+    }
+    return 0;
+}
+
+/* escribe `v` bajo la mascara de bits `wmask` (1 = se escribe) */
+static void px_put(int psm, u32 bp, u32 bw, int x, int y, u32 v, u32 wmask)
+{
+    u32 a, o;
+    if (!bw) bw = 1;
+    switch (psm) {
+    case CT32: case Z32: case CT24: case Z24: case T8H: case T4HL: case T4HH: {
+        const u8 (*b)[8] = (psm == Z32 || psm == Z24) ? blk32z : blk32;
+        a = a32(bp, bw, x, y, b);
+        if (psm == CT24 || psm == Z24) wmask &= 0xffffffu;
+        if (psm == T8H) { v <<= 24; wmask = 0xff000000u; }
+        else if (psm == T4HL) { v = (v & 15) << 24; wmask = 0x0f000000u; }
+        else if (psm == T4HH) { v = (v & 15) << 28; wmask = 0xf0000000u; }
+        o = ld32(a);
+        st32(a, (o & ~wmask) | (v & wmask));
+        return;
+    }
+    case CT16: case CT16S: case Z16: case Z16S: {
+        a = psm == CT16 ? a16(bp, bw, x, y, blk16) : psm == CT16S ? a16(bp, bw, x, y, blk16s)
+          : psm == Z16 ? a16(bp, bw, x, y, blk16z) : a16(bp, bw, x, y, blk16sz);
+        wmask &= 0xffffu;
+        o = ld16(a);
+        st16(a, (o & ~wmask) | (v & wmask));
+        return;
+    }
+    case T8:
+        a = a8(bp, bw, x, y) & (VRAM_SIZE - 1);
+        vram[a] = (u8)v;
+        return;
+    case T4: {
+        u32 n = a4(bp, bw, x, y);
+        u8 *p = &vram[(n >> 1) & (VRAM_SIZE - 1)];
+        if (n & 1) *p = (u8)((*p & 0x0f) | ((v & 15) << 4)); else *p = (u8)((*p & 0xf0) | (v & 15));
+        return;
+    }
+    }
+}
+
+/* --------------------------------------------------------- registros ---- */
+typedef struct {
+    u64 tex0, tex1, clamp, xyoffset, scissor, alpha, test, fba, frame, zbuf;
+} ctxregs_t;
+
+static struct {
+    u64 prim, rgbaq, st, uv, fog, texa, fogcol, texclut, bitbltbuf, trxpos, trxreg, trxdir;
+    u32 q;                               /* RGBAQ.Q (lo pone ST) */
+    int colclamp, pabe, dthe;
+    ctxregs_t c[2];
+} g;
+
+static u32 clut[256];                    /* RGBA8888 (alpha en escala GS 0..128..255) */
+
+/* vertice en cola */
+typedef struct { float x, y; u32 z; float r, g, b, a, s, t, q, u, v; } vtx_t;
+static vtx_t vq[3];
+static int vqn;
+
+/* frame de dibujo mas reciente (para el volcado) */
+static struct { u32 fbp, fbw, psm; int valid; } lastfb;
+
+static inline u64 bits(u64 v, int lo, int n) { return (v >> lo) & (n == 64 ? ~0ull : ((1ull << n) - 1)); }
+
+/* ---- CLUT ---- */
+static u32 conv16(u32 v, int tcc_alpha_mode_dummy)
+{
+    (void)tcc_alpha_mode_dummy;
+    u32 r = (v & 31) << 3, gg = ((v >> 5) & 31) << 3, b = ((v >> 10) & 31) << 3;
+    u32 a = (v & 0x8000) ? (u32)bits(g.texa, 32, 8) : (u32)bits(g.texa, 0, 8);
+    if ((g.texa >> 15 & 1) && (v & 0x7fff) == 0) a = 0;
+    return r | gg << 8 | b << 16 | a << 24;
+}
+
+static void clut_load(u64 tex0)
+{
+    int psm = (int)bits(tex0, 20, 6);
+    u32 cbp = (u32)bits(tex0, 37, 14), cpsm = (u32)bits(tex0, 51, 4), csm = (u32)bits(tex0, 55, 1), csa = (u32)bits(tex0, 56, 5);
+    int n = (psm == T4 || psm == T4HL || psm == T4HH) ? 16 : 256;
+    int base = (n == 16) ? (int)csa * 16 : 0;
+    if (!(psm == T8 || psm == T8H || n == 16)) return;
+    for (int i = 0; i < n; i++) {
+        int e = base + i, x, y;
+        if (e > 255) break;
+        if (csm == 0) {                           /* CSM1: bits 3 y 4 intercambiados */
+            int i2 = (e & 0xe7) | ((e & 8) << 1) | ((e & 16) >> 1);
+            x = i2 & 15; y = i2 >> 4;
+        } else {                                  /* CSM2: lineal con TEXCLUT */
+            int cbw = (int)bits(g.texclut, 0, 6), cou = (int)bits(g.texclut, 6, 6) * 16, cov = (int)bits(g.texclut, 12, 10);
+            x = cou + e; y = cov; (void)cbw;
+        }
+        if (cpsm == CT32 || cpsm == CT24) {
+            u32 v = px_get(CT32, cbp, 1, x, y);
+            if (cpsm == CT24) { v &= 0xffffffu; u32 a = (u32)bits(g.texa, 0, 8); if ((g.texa >> 15 & 1) && v == 0) a = 0; v |= a << 24; }
+            clut[e] = v;
+        } else {
+            clut[e] = conv16(px_get(cpsm == CT16S ? CT16S : CT16, cbp, 1, x, y), 0);
+        }
+    }
+}
+
+/* ---- transferencias ---- */
+static struct {
+    int active, dpsm, x, y, sx, rrw, rrh, remaining;
+    u32 dbp, dbw;
+    u32 acc; int accn;
+} tr;
+
+static void tr_start(void)
+{
+    tr.dbp = (u32)bits(g.bitbltbuf, 32, 14);
+    tr.dbw = (u32)bits(g.bitbltbuf, 48, 6);
+    tr.dpsm = (int)bits(g.bitbltbuf, 56, 6);
+    tr.sx = (int)bits(g.trxpos, 32, 11);
+    tr.y = (int)bits(g.trxpos, 48, 11);
+    tr.x = tr.sx;
+    tr.rrw = (int)bits(g.trxreg, 0, 12);
+    tr.rrh = (int)bits(g.trxreg, 32, 12);
+    if (!tr.rrw) tr.rrw = 4096;
+    if (!tr.rrh) tr.rrh = 4096;
+    tr.remaining = tr.rrw * tr.rrh;
+    tr.acc = 0; tr.accn = 0;
+    tr.active = 1;
+    gsw_st.uploads++;
+}
+
+static void tr_pixel(u32 v)
+{
+    if (!tr.active) return;
+    px_put(tr.dpsm, tr.dbp, tr.dbw, tr.x, tr.y, v, 0xffffffffu);
+    gsw_st.upload_px++;
+    if (++tr.x >= tr.sx + tr.rrw) { tr.x = tr.sx; tr.y++; }
+    if (--tr.remaining <= 0) tr.active = 0;
+}
+
+static void tr_byte(u8 b)
+{
+    switch (tr.dpsm) {
+    case CT32: case Z32: tr.acc |= (u32)b << (8 * tr.accn);
+        if (++tr.accn == 4) { tr_pixel(tr.acc); tr.acc = 0; tr.accn = 0; } break;
+    case CT24: case Z24: tr.acc |= (u32)b << (8 * tr.accn);
+        if (++tr.accn == 3) { tr_pixel(tr.acc); tr.acc = 0; tr.accn = 0; } break;
+    case CT16: case CT16S: case Z16: case Z16S: tr.acc |= (u32)b << (8 * tr.accn);
+        if (++tr.accn == 2) { tr_pixel(tr.acc); tr.acc = 0; tr.accn = 0; } break;
+    case T8: case T8H: tr_pixel(b); break;
+    case T4: case T4HL: case T4HH: tr_pixel(b & 15); tr_pixel(b >> 4); break;
+    default: tr.active = 0; break;
+    }
+}
+
+static void image_words(const u32 *w, int n)
+{
+    for (int i = 0; i < n && tr.active; i++) {
+        u32 v = w[i];
+        tr_byte((u8)v); tr_byte((u8)(v >> 8)); tr_byte((u8)(v >> 16)); tr_byte((u8)(v >> 24));
+    }
+}
+
+static void trx_local_copy(void)
+{
+    u32 sbp = (u32)bits(g.bitbltbuf, 0, 14), sbw = (u32)bits(g.bitbltbuf, 16, 6);
+    int spsm = (int)bits(g.bitbltbuf, 24, 6);
+    u32 dbp = (u32)bits(g.bitbltbuf, 32, 14), dbw = (u32)bits(g.bitbltbuf, 48, 6);
+    int dpsm = (int)bits(g.bitbltbuf, 56, 6);
+    int ssax = (int)bits(g.trxpos, 0, 11), ssay = (int)bits(g.trxpos, 16, 11);
+    int dsax = (int)bits(g.trxpos, 32, 11), dsay = (int)bits(g.trxpos, 48, 11);
+    int w = (int)bits(g.trxreg, 0, 12), h = (int)bits(g.trxreg, 32, 12);
+    gsw_st.copies++;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            px_put(dpsm, dbp, dbw, dsax + x, dsay + y, px_get(spsm, sbp, sbw, ssax + x, ssay + y), 0xffffffffu);
+}
+
+/* ---------------------------------------------------------- textura ---- */
+typedef struct { int r, g, b, a; } rgba_t;
+
+static rgba_t tex_texel(u64 tex0, u64 clamp, int iu, int iv)
+{
+    u32 tbp = (u32)bits(tex0, 0, 14), tbw = (u32)bits(tex0, 14, 6);
+    int psm = (int)bits(tex0, 20, 6), tw = 1 << bits(tex0, 26, 4), th = 1 << bits(tex0, 30, 4);
+    int wms = (int)bits(clamp, 0, 2), wmt = (int)bits(clamp, 2, 2);
+    int minu = (int)bits(clamp, 4, 10), maxu = (int)bits(clamp, 14, 10), minv = (int)bits(clamp, 24, 10), maxv = (int)bits(clamp, 34, 10);
+    u32 raw;
+    rgba_t o;
+    switch (wms) {
+    case 0: iu &= tw - 1; break;
+    case 1: iu = iu < 0 ? 0 : iu > tw - 1 ? tw - 1 : iu; break;
+    case 2: iu = iu < minu ? minu : iu > maxu ? maxu : iu; break;
+    default: iu = (iu & minu) | maxu; break;
+    }
+    switch (wmt) {
+    case 0: iv &= th - 1; break;
+    case 1: iv = iv < 0 ? 0 : iv > th - 1 ? th - 1 : iv; break;
+    case 2: iv = iv < minv ? minv : iv > maxv ? maxv : iv; break;
+    default: iv = (iv & minv) | maxv; break;
+    }
+    raw = px_get(psm, tbp, tbw, iu, iv);
+    switch (psm) {
+    case CT32: o.r = raw & 255; o.g = raw >> 8 & 255; o.b = raw >> 16 & 255; o.a = raw >> 24; break;
+    case CT24: o.r = raw & 255; o.g = raw >> 8 & 255; o.b = raw >> 16 & 255;
+        o.a = (g.texa >> 15 & 1) && raw == 0 ? 0 : (int)bits(g.texa, 0, 8); break;
+    case CT16: case CT16S: { u32 c = conv16(raw, 0); o.r = c & 255; o.g = c >> 8 & 255; o.b = c >> 16 & 255; o.a = c >> 24; break; }
+    default: { u32 c = clut[raw & 255]; o.r = c & 255; o.g = c >> 8 & 255; o.b = c >> 16 & 255; o.a = c >> 24; break; }
+    }
+    return o;
+}
+
+/* ------------------------------------------------------- rasterizado ---- */
+static inline float fclampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+typedef struct {
+    int tme, abe, fst, iip;
+    u64 tex0, tex1, clamp, alpha, test, frame, zbuf;
+    int scx0, scx1, scy0, scy1;
+    int fbp, fbw, fpsm; u32 fbmsk;
+    u32 zbp, zpsm, zmsk;
+    int ate, atst, aref, afail, zte, ztst, date;
+    int tcc, tfx, bilinear;
+    int fba;
+} drawctx_t;
+
+static drawctx_t dc;
+
+static void setup_ctx(void)
+{
+    int k = (int)bits(g.prim, 9, 1);
+    const ctxregs_t *c = &g.c[k];
+    dc.tme = (int)bits(g.prim, 4, 1); dc.abe = (int)bits(g.prim, 6, 1);
+    dc.fst = (int)bits(g.prim, 8, 1); dc.iip = (int)bits(g.prim, 3, 1);
+    dc.tex0 = c->tex0; dc.tex1 = c->tex1; dc.clamp = c->clamp; dc.alpha = c->alpha; dc.test = c->test;
+    dc.frame = c->frame; dc.zbuf = c->zbuf;
+    dc.scx0 = (int)bits(c->scissor, 0, 11); dc.scx1 = (int)bits(c->scissor, 16, 11);
+    dc.scy0 = (int)bits(c->scissor, 32, 11); dc.scy1 = (int)bits(c->scissor, 48, 11);
+    dc.fbp = (int)bits(c->frame, 0, 9); dc.fbw = (int)bits(c->frame, 16, 6); dc.fpsm = (int)bits(c->frame, 24, 6);
+    dc.fbmsk = (u32)bits(c->frame, 32, 32);
+    dc.zbp = (u32)bits(c->zbuf, 0, 9); dc.zpsm = 0x30 | (u32)bits(c->zbuf, 24, 4); dc.zmsk = (u32)bits(c->zbuf, 32, 1);
+    dc.ate = (int)bits(c->test, 0, 1); dc.atst = (int)bits(c->test, 1, 3); dc.aref = (int)bits(c->test, 4, 8);
+    dc.afail = (int)bits(c->test, 12, 2); dc.date = (int)bits(c->test, 14, 1);
+    dc.zte = (int)bits(c->test, 16, 1); dc.ztst = (int)bits(c->test, 17, 2);
+    dc.tcc = (int)bits(c->tex0, 34, 1); dc.tfx = (int)bits(c->tex0, 35, 2);
+    dc.bilinear = bits(c->tex1, 5, 1) != 0;
+    dc.fba = (int)bits(c->fba, 0, 1);
+    lastfb.fbp = (u32)dc.fbp; lastfb.fbw = (u32)dc.fbw; lastfb.psm = (u32)dc.fpsm; lastfb.valid = 1;
+}
+
+static inline int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+static void fragment(int x, int y, u32 z, float fr, float fg, float fb, float fa, float tu, float tv)
+{
+    int r = (int)(fr + 0.5f), gg = (int)(fg + 0.5f), b = (int)(fb + 0.5f), a = (int)(fa + 0.5f);
+    u32 fbp = (u32)dc.fbp * 32u, zbp = dc.zbp * 32u;
+    int fpsm = dc.fpsm;
+    u32 dst = 0;
+    int dr, dg, db, da;
+    int wr_fb = 1, wr_z = 1;
+
+    if (x < dc.scx0 || x > dc.scx1 || y < dc.scy0 || y > dc.scy1) return;
+    r = clamp255(r); gg = clamp255(gg); b = clamp255(b); a = a < 0 ? 0 : a > 255 ? 255 : a;
+
+    if (dc.tme) {
+        rgba_t t;
+        int iu = (int)floorf(tu), iv = (int)floorf(tv);
+        t = tex_texel(dc.tex0, dc.clamp, iu, iv);
+        switch (dc.tfx) {
+        case 0:  /* MODULATE */
+            r = clamp255((t.r * r) >> 7); gg = clamp255((t.g * gg) >> 7); b = clamp255((t.b * b) >> 7);
+            a = dc.tcc ? clamp255((t.a * a) >> 7) : a; break;
+        case 1:  /* DECAL */
+            r = t.r; gg = t.g; b = t.b; if (dc.tcc) a = t.a; break;
+        case 2:  /* HIGHLIGHT */
+            r = clamp255(((t.r * r) >> 7) + a); gg = clamp255(((t.g * gg) >> 7) + a); b = clamp255(((t.b * b) >> 7) + a);
+            a = dc.tcc ? clamp255(t.a + a) : a; break;
+        default: /* HIGHLIGHT2 */
+            r = clamp255(((t.r * r) >> 7) + a); gg = clamp255(((t.g * gg) >> 7) + a); b = clamp255(((t.b * b) >> 7) + a);
+            if (dc.tcc) a = t.a; break;
+        }
+    }
+
+    /* alpha test */
+    if (dc.ate) {
+        int pass;
+        switch (dc.atst) {
+        case 0: pass = 0; break;
+        case 1: pass = 1; break;
+        case 2: pass = a < dc.aref; break;
+        case 3: pass = a <= dc.aref; break;
+        case 4: pass = a == dc.aref; break;
+        case 5: pass = a >= dc.aref; break;
+        case 6: pass = a > dc.aref; break;
+        default: pass = a != dc.aref; break;
+        }
+        if (!pass) {
+            switch (dc.afail) {
+            case 0: return;                          /* KEEP */
+            case 1: wr_z = 0; break;                 /* FB_ONLY */
+            case 2: wr_fb = 0; break;                /* ZB_ONLY */
+            default: wr_z = 0; break;                /* RGB_ONLY */
+            }
+        }
+    }
+
+    /* prueba de profundidad */
+    if (dc.zte) {
+        u32 zold = px_get((int)dc.zpsm, zbp, (u32)dc.fbw, x, y), zn = z;
+        int pass;
+        if (dc.zpsm == Z24) zn &= 0xffffffu; else if (dc.zpsm == Z16 || dc.zpsm == Z16S) zn &= 0xffffu;
+        switch (dc.ztst) { case 0: pass = 0; break; case 1: pass = 1; break; case 2: pass = zn >= zold; break; default: pass = zn > zold; break; }
+        if (!pass) return;
+        z = zn;
+    }
+
+    /* mezcla */
+    dst = px_get(fpsm, fbp, (u32)dc.fbw, x, y);
+    if (fpsm == CT16 || fpsm == CT16S) { dr = (int)((dst & 31) << 3); dg = (int)(((dst >> 5) & 31) << 3); db = (int)(((dst >> 10) & 31) << 3); da = (dst & 0x8000) ? 128 : 0; }
+    else { dr = (int)(dst & 255); dg = (int)((dst >> 8) & 255); db = (int)((dst >> 16) & 255); da = (fpsm == CT24) ? 128 : (int)(dst >> 24); }
+    if (dc.abe && !(g.pabe && a < 128)) {
+        int A = (int)bits(dc.alpha, 0, 2), B = (int)bits(dc.alpha, 2, 2), C = (int)bits(dc.alpha, 4, 2), D = (int)bits(dc.alpha, 6, 2);
+        int fix = (int)bits(dc.alpha, 32, 8);
+        int sv[3] = { r, gg, b }, dv[3] = { dr, dg, db }, ov[3];
+        int cc = C == 0 ? a : C == 1 ? da : fix;
+        for (int i = 0; i < 3; i++) {
+            int va = A == 0 ? sv[i] : A == 1 ? dv[i] : 0;
+            int vb = B == 0 ? sv[i] : B == 1 ? dv[i] : 0;
+            int vd = D == 0 ? sv[i] : D == 1 ? dv[i] : 0;
+            int o = (((va - vb) * cc) >> 7) + vd;
+            ov[i] = g.colclamp ? clamp255(o) : (o & 255);
+        }
+        r = ov[0]; gg = ov[1]; b = ov[2];
+    }
+
+    if (wr_fb) {
+        u32 pix, wm = ~dc.fbmsk;
+        if (fpsm == CT16 || fpsm == CT16S) {
+            pix = (u32)((r >> 3) | ((gg >> 3) << 5) | ((b >> 3) << 10) | ((a >= 128 || dc.fba) ? 0x8000 : 0));
+            wm &= 0xffffu;
+        } else {
+            pix = (u32)(r | gg << 8 | b << 16 | ((u32)(dc.fba ? (a | 0x80) : a) << 24));
+        }
+        px_put(fpsm, fbp, (u32)dc.fbw, x, y, pix, wm);
+        gsw_st.pixels++;
+    }
+    if (wr_z && dc.zte && !dc.zmsk) px_put((int)dc.zpsm, zbp, (u32)dc.fbw, x, y, z, 0xffffffffu);
+}
+
+/* coordenadas de textura de un vertice */
+static void vtx_uv(const vtx_t *v, float *u, float *w)
+{
+    int tw = 1 << bits(dc.tex0, 26, 4), th = 1 << bits(dc.tex0, 30, 4);
+    if (dc.fst) { *u = v->u; *w = v->v; }
+    else { float q = v->q != 0.0f ? v->q : 1.0f; *u = v->s / q * (float)tw; *w = v->t / q * (float)th; }
+}
+
+static void draw_sprite(const vtx_t *a, const vtx_t *b)
+{
+    float x0 = a->x < b->x ? a->x : b->x, x1 = a->x < b->x ? b->x : a->x;
+    float y0 = a->y < b->y ? a->y : b->y, y1 = a->y < b->y ? b->y : a->y;
+    int ix0 = (int)floorf(x0 + 0.5f), ix1 = (int)floorf(x1 + 0.5f), iy0 = (int)floorf(y0 + 0.5f), iy1 = (int)floorf(y1 + 0.5f);
+    float ua, va, ub, vb;
+    vtx_uv(a, &ua, &va); vtx_uv(b, &ub, &vb);
+    float dx = b->x - a->x, dy = b->y - a->y;
+    if (ix0 < dc.scx0) ix0 = dc.scx0;
+    if (iy0 < dc.scy0) iy0 = dc.scy0;
+    if (ix1 > dc.scx1 + 1) ix1 = dc.scx1 + 1;
+    if (iy1 > dc.scy1 + 1) iy1 = dc.scy1 + 1;
+    for (int y = iy0; y < iy1; y++)
+        for (int x = ix0; x < ix1; x++) {
+            float fx = dx != 0 ? ((float)x + 0.5f - a->x) / dx : 0, fy = dy != 0 ? ((float)y + 0.5f - a->y) / dy : 0;
+            fragment(x, y, b->z, b->r, b->g, b->b, b->a, ua + (ub - ua) * fx, va + (vb - va) * fy);
+        }
+    gsw_st.sprites++;
+}
+
+static void draw_tri(const vtx_t *a, const vtx_t *b, const vtx_t *c)
+{
+    double area = ((double)b->x - a->x) * ((double)c->y - a->y) - ((double)c->x - a->x) * ((double)b->y - a->y);
+    int minx, maxx, miny, maxy;
+    float ua, va, ub, vb, uc, vc;
+    if (area == 0.0) return;
+    {
+        float fx0 = a->x < b->x ? a->x : b->x, fx1 = a->x > b->x ? a->x : b->x;
+        float fy0 = a->y < b->y ? a->y : b->y, fy1 = a->y > b->y ? a->y : b->y;
+        if (c->x < fx0) fx0 = c->x; if (c->x > fx1) fx1 = c->x;
+        if (c->y < fy0) fy0 = c->y; if (c->y > fy1) fy1 = c->y;
+        minx = (int)floorf(fx0 - 0.5f); maxx = (int)ceilf(fx1 + 0.5f);
+        miny = (int)floorf(fy0 - 0.5f); maxy = (int)ceilf(fy1 + 0.5f);
+    }
+    if (minx < dc.scx0) minx = dc.scx0;
+    if (miny < dc.scy0) miny = dc.scy0;
+    if (maxx > dc.scx1) maxx = dc.scx1;
+    if (maxy > dc.scy1) maxy = dc.scy1;
+    vtx_uv(a, &ua, &va); vtx_uv(b, &ub, &vb); vtx_uv(c, &uc, &vc);
+    /* con perspectiva: s,t,q se interpolan linealmente y se divide por pixel */
+    int persp = !dc.fst;
+    int tw = 1 << bits(dc.tex0, 26, 4), th = 1 << bits(dc.tex0, 30, 4);
+    for (int y = miny; y <= maxy; y++)
+        for (int x = minx; x <= maxx; x++) {
+            double px = x + 0.5, py = y + 0.5;
+            double w0 = ((double)b->x - px) * ((double)c->y - py) - ((double)c->x - px) * ((double)b->y - py);
+            double w1 = ((double)c->x - px) * ((double)a->y - py) - ((double)a->x - px) * ((double)c->y - py);
+            double w2 = ((double)a->x - px) * ((double)b->y - py) - ((double)b->x - px) * ((double)a->y - py);
+            if (area < 0) { w0 = -w0; w1 = -w1; w2 = -w2; }
+            if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+            double s = fabs(area);
+            float l0 = (float)(w0 / s), l1 = (float)(w1 / s), l2 = (float)(w2 / s);
+            float tu, tv, cr, cg, cb, ca;
+            u32 z = (u32)(l0 * (float)a->z + l1 * (float)b->z + l2 * (float)c->z);
+            if (dc.iip) {
+                cr = l0 * a->r + l1 * b->r + l2 * c->r; cg = l0 * a->g + l1 * b->g + l2 * c->g;
+                cb = l0 * a->b + l1 * b->b + l2 * c->b; ca = l0 * a->a + l1 * b->a + l2 * c->a;
+            } else { cr = c->r; cg = c->g; cb = c->b; ca = c->a; }
+            if (persp) {
+                float ss = l0 * a->s + l1 * b->s + l2 * c->s, tt = l0 * a->t + l1 * b->t + l2 * c->t, qq = l0 * a->q + l1 * b->q + l2 * c->q;
+                if (qq == 0.0f) qq = 1.0f;
+                tu = ss / qq * (float)tw; tv = tt / qq * (float)th;
+            } else {
+                tu = l0 * ua + l1 * ub + l2 * uc; tv = l0 * va + l1 * vb + l2 * vc;
+            }
+            fragment(x, y, z, cr, cg, cb, ca, tu, tv);
+        }
+    gsw_st.tris++;
+}
+
+static void draw_line(const vtx_t *a, const vtx_t *b)
+{
+    float dx = b->x - a->x, dy = b->y - a->y;
+    int n = (int)(fabsf(dx) > fabsf(dy) ? fabsf(dx) : fabsf(dy)) + 1;
+    float ua, va, ub, vb;
+    vtx_uv(a, &ua, &va); vtx_uv(b, &ub, &vb);
+    for (int i = 0; i <= n; i++) {
+        float t = n ? (float)i / (float)n : 0;
+        int x = (int)floorf(a->x + dx * t), y = (int)floorf(a->y + dy * t);
+        fragment(x, y, b->z, dc.iip ? a->r + (b->r - a->r) * t : b->r, dc.iip ? a->g + (b->g - a->g) * t : b->g,
+                 dc.iip ? a->b + (b->b - a->b) * t : b->b, dc.iip ? a->a + (b->a - a->a) * t : b->a,
+                 ua + (ub - ua) * t, va + (vb - va) * t);
+    }
+    gsw_st.lines++;
+}
+
+/* ------------------------------------------------------------ vertices -- */
+static void emit_prim(void)
+{
+    int type = (int)bits(g.prim, 0, 3);
+    if (!gsw_raster) return;
+    setup_ctx();
+    switch (type) {
+    case 0: { float u, v; vtx_uv(&vq[0], &u, &v);
+              fragment((int)floorf(vq[0].x), (int)floorf(vq[0].y), vq[0].z, vq[0].r, vq[0].g, vq[0].b, vq[0].a, u, v); break; }
+    case 1: case 2: draw_line(&vq[0], &vq[1]); break;
+    case 3: case 4: case 5: draw_tri(&vq[0], &vq[1], &vq[2]); break;
+    case 6: draw_sprite(&vq[0], &vq[1]); break;
+    default: break;
+    }
+    gsw_st.prims++;
+}
+
+static void vertex_kick(u32 xr, u32 yr, u32 z, int draw)
+{
+    int type = (int)bits(g.prim, 0, 3);
+    int k = (int)bits(g.prim, 9, 1);
+    int need = type == 0 ? 1 : (type == 1 || type == 2 || type == 6) ? 2 : 3;
+    u32 ofx = (u32)bits(g.c[k].xyoffset, 0, 16), ofy = (u32)bits(g.c[k].xyoffset, 32, 16);
+    vtx_t v;
+    v.x = (float)((int)xr - (int)ofx) / 16.0f;
+    v.y = (float)((int)yr - (int)ofy) / 16.0f;
+    v.z = z;
+    v.r = (float)(g.rgbaq & 255); v.g = (float)(g.rgbaq >> 8 & 255); v.b = (float)(g.rgbaq >> 16 & 255); v.a = (float)(g.rgbaq >> 24 & 255);
+    { u32 sl = (u32)g.st, sh = (u32)(g.st >> 32), ql = g.q; union { u32 i; float f; } c;
+      c.i = sl; v.s = c.f; c.i = sh; v.t = c.f; c.i = ql; v.q = c.f; }
+    v.u = (float)(g.uv & 0x3fff) / 16.0f; v.v = (float)(g.uv >> 16 & 0x3fff) / 16.0f;
+
+    if (vqn < 3) vq[vqn++] = v;
+    else { vq[0] = vq[1]; vq[1] = vq[2]; vq[2] = v; vqn = 3; }
+    /* tira y abanico: tras dibujar se conservan vertices; las listas se vacian */
+    if (!draw) return;
+    if (vqn >= need) {
+        /* en listas los vertices ocupan las primeras `need` posiciones */
+        if (type == 3 || type == 1 || type == 6 || type == 0) {
+            vtx_t s[3]; int n = vqn;
+            /* reordenar: los `need` ultimos vertices a vq[0..need) */
+            for (int i = 0; i < need; i++) s[i] = vq[n - need + i];
+            for (int i = 0; i < need; i++) vq[i] = s[i];
+            emit_prim();
+            vqn = 0;
+        } else if (type == 2 || type == 4) {   /* line strip / tri strip */
+            vtx_t s[3]; int n = vqn;
+            for (int i = 0; i < need; i++) s[i] = vq[n - need + i];
+            for (int i = 0; i < need; i++) vq[i] = s[i];
+            emit_prim();
+            /* conservar los need-1 ultimos para el siguiente */
+            for (int i = 0; i < need - 1; i++) vq[i] = vq[i + 1];
+            vqn = need - 1;
+        } else if (type == 5) {                 /* triangle fan */
+            vtx_t s[3]; int n = vqn;
+            for (int i = 0; i < 3; i++) s[i] = vq[n - 3 + i];
+            for (int i = 0; i < 3; i++) vq[i] = s[i];
+            emit_prim();
+            vq[1] = vq[2];
+            vqn = 2;
+        } else vqn = 0;
+    }
+}
+
+/* -------------------------------------------------------- registros ----- */
+static void reg_write(int a, u64 d)
+{
+    switch (a) {
+    case 0x00: g.prim = d & 0x7ff; vqn = 0; break;
+    case 0x01: g.rgbaq = d & 0xffffffffull; g.q = (u32)(d >> 32); break;
+    case 0x02: g.st = d; break;
+    case 0x03: g.uv = (d & 0x3fff) | ((d >> 16 & 0x3fff) << 16); break;
+    case 0x04: vertex_kick((u32)(d & 0xffff), (u32)(d >> 16 & 0xffff), (u32)(d >> 32 & 0xffffff), 1); break;
+    case 0x05: vertex_kick((u32)(d & 0xffff), (u32)(d >> 16 & 0xffff), (u32)(d >> 32), 1); break;
+    case 0x06: { g.c[0].tex0 = d; int cld = (int)bits(d, 61, 3); if (cld) clut_load(d); break; }
+    case 0x07: { g.c[1].tex0 = d; int cld = (int)bits(d, 61, 3); if (cld) clut_load(d); break; }
+    case 0x08: g.c[0].clamp = d; break;
+    case 0x09: g.c[1].clamp = d; break;
+    case 0x0a: break;
+    case 0x0c: vertex_kick((u32)(d & 0xffff), (u32)(d >> 16 & 0xffff), (u32)(d >> 32 & 0xffffff), 0); break;
+    case 0x0d: vertex_kick((u32)(d & 0xffff), (u32)(d >> 16 & 0xffff), (u32)(d >> 32), 0); break;
+    case 0x14: g.c[0].tex1 = d; break;
+    case 0x15: g.c[1].tex1 = d; break;
+    case 0x18: g.c[0].xyoffset = d; break;
+    case 0x19: g.c[1].xyoffset = d; break;
+    case 0x1c: g.texclut = d; break;
+    case 0x3b: g.texa = d; break;
+    case 0x3d: g.fogcol = d; break;
+    case 0x40: g.c[0].scissor = d; break;
+    case 0x41: g.c[1].scissor = d; break;
+    case 0x42: g.c[0].alpha = d; break;
+    case 0x43: g.c[1].alpha = d; break;
+    case 0x45: g.dthe = (int)(d & 1); break;
+    case 0x46: g.colclamp = (int)(d & 1); break;
+    case 0x47: g.c[0].test = d; break;
+    case 0x48: g.c[1].test = d; break;
+    case 0x49: g.pabe = (int)(d & 1); break;
+    case 0x4a: g.c[0].fba = d; break;
+    case 0x4b: g.c[1].fba = d; break;
+    case 0x4c: g.c[0].frame = d; break;
+    case 0x4d: g.c[1].frame = d; break;
+    case 0x4e: g.c[0].zbuf = d; break;
+    case 0x4f: g.c[1].zbuf = d; break;
+    case 0x50: g.bitbltbuf = d; break;
+    case 0x51: g.trxpos = d; break;
+    case 0x52: g.trxreg = d; break;
+    case 0x53:
+        g.trxdir = d;
+        if ((d & 3) == 0) tr_start();
+        else if ((d & 3) == 2) trx_local_copy();
+        break;
+    case 0x54: { u32 w[2] = { (u32)d, (u32)(d >> 32) }; image_words(w, 2); break; }
+    default: break;
+    }
+    gsw_st.regw++;
+}
+
+/* ------------------------------------------------------------- GIF ------ */
+typedef struct { int nloop, flg, nreg, reg_i, eop; u8 regs[16]; } gifctx_t;
+static gifctx_t gif_p1, gif_p2, gif_p3;
+
+static void packed(int reg, const u32 *w)
+{
+    switch (reg) {
+    case 0x00: reg_write(0x00, w[0] & 0x7ff); break;
+    case 0x01: reg_write(0x01, (u64)(w[0] & 255) | (u64)(w[1] & 255) << 8 | (u64)(w[2] & 255) << 16 | (u64)(w[3] & 255) << 24 | (u64)g.q << 32); break;
+    case 0x02: g.st = (u64)w[0] | (u64)w[1] << 32; g.q = w[2]; break;
+    case 0x03: g.uv = (w[0] & 0x3fff) | ((w[1] & 0x3fff) << 16); break;
+    case 0x04: vertex_kick(w[0] & 0xffff, w[1] & 0xffff, (w[2] >> 4) & 0xffffff, !((w[3] >> 15) & 1)); break;
+    case 0x05: vertex_kick(w[0] & 0xffff, w[1] & 0xffff, w[2], !((w[3] >> 15) & 1)); break;
+    case 0x0c: vertex_kick(w[0] & 0xffff, w[1] & 0xffff, (w[2] >> 4) & 0xffffff, 0); break;
+    case 0x0d: vertex_kick(w[0] & 0xffff, w[1] & 0xffff, w[2], 0); break;
+    case 0x0a: break;
+    case 0x0e: reg_write((int)(w[2] & 0xff), (u64)w[0] | (u64)w[1] << 32); break;
+    case 0x0f: break;
+    default: reg_write(reg, (u64)w[0] | (u64)w[1] << 32); break;   /* TEX0, CLAMP... */
+    }
+}
+
+static void gif_qword(gifctx_t *c, const u32 *w)
+{
+    if (c->nloop == 0) {
+        c->nloop = (int)(w[0] & 0x7fff);
+        c->eop = (int)((w[0] >> 15) & 1);
+        c->flg = (int)((w[1] >> 26) & 3);
+        c->nreg = (int)((w[1] >> 28) & 15); if (!c->nreg) c->nreg = 16;
+        for (int i = 0; i < 8; i++) { c->regs[i] = (u8)((w[2] >> (4 * i)) & 15); c->regs[8 + i] = (u8)((w[3] >> (4 * i)) & 15); }
+        c->reg_i = 0;
+        if ((w[1] >> 14) & 1) reg_write(0x00, (w[1] >> 15) & 0x7ff);          /* PRE: PRIM de la etiqueta */
+        gsw_st.gif_tags++;
+        return;
+    }
+    switch (c->flg) {
+    case 0:
+        packed(c->regs[c->reg_i], w);
+        if (++c->reg_i >= c->nreg) { c->reg_i = 0; c->nloop--; }
+        break;
+    case 1:
+        for (int k = 0; k < 2 && c->nloop > 0; k++) {
+            reg_write(c->regs[c->reg_i], (u64)w[2 * k] | (u64)w[2 * k + 1] << 32);
+            if (++c->reg_i >= c->nreg) { c->reg_i = 0; c->nloop--; }
+        }
+        break;
+    default:
+        image_words(w, 4); c->nloop--;
+        break;
+    }
+}
+
+void gsw_gif_words(int path, const uint32_t *w, int nwords)
+{
+    gifctx_t *c = path == 1 ? &gif_p1 : path == 2 ? &gif_p2 : &gif_p3;
+    if (!gsw_enabled) return;
+    for (int i = 0; i + 3 < nwords; i += 4) gif_qword(c, w + i);
+    gsw_st.gif_qw[path & 3] += (u32)(nwords / 4);
+}
+
+/* XGKICK: `mem` es la memoria de datos de VU1 (1024 quadwords), addr en quadwords */
+void gs_path1(const uint32_t *mem, int addr)
+{
+    int guard = 0;
+    if (!gsw_enabled) return;
+    gif_p1.nloop = 0;
+    for (;;) {
+        u32 q[4];
+        int idx = addr & 0x3ff;
+        memcpy(q, mem + idx * 4, 16);
+        addr++;
+        int was_tag = gif_p1.nloop == 0;
+        gif_qword(&gif_p1, q);
+        if (!was_tag && gif_p1.nloop == 0 && gif_p1.eop) break;
+        if (was_tag && gif_p1.nloop == 0 && gif_p1.eop) break;   /* etiqueta vacia con EOP */
+        if (++guard > 1024) break;
+    }
+    gsw_st.kicks++;
+}
+
+/* ------------------------------------------------------------- PNG ------ */
+static u32 crc_tab[256];
+static void crc_init(void)
+{
+    if (crc_tab[1]) return;
+    for (u32 n = 0; n < 256; n++) { u32 c = n; for (int k = 0; k < 8; k++) c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1; crc_tab[n] = c; }
+}
+static u32 crc_upd(u32 c, const u8 *p, size_t n) { while (n--) c = crc_tab[(c ^ *p++) & 255] ^ (c >> 8); return c; }
+static void be32(u8 *p, u32 v) { p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
+
+#ifdef __PPU__
+#define F_OPEN(p) plat_file_open(p, 1)
+#define F_WRITE(f, b, n) plat_file_write(f, b, n)
+#define F_CLOSE(f) plat_file_close(f)
+typedef plat_file *gfile;
+#else
+#define F_OPEN(p) fopen(p, "wb")
+#define F_WRITE(f, b, n) fwrite(b, 1, (size_t)(n), f)
+#define F_CLOSE(f) fclose(f)
+typedef FILE *gfile;
+#endif
+
+static int png_write(const char *path, const u8 *rgb, int w, int h)
+{
+    gfile f = F_OPEN(path);
+    size_t raw = (size_t)(w * 3 + 1) * (size_t)h, nblk = (raw + 65534) / 65535;
+    size_t zlen = 2 + raw + nblk * 5 + 4;
+    u8 *z = (u8 *)malloc(zlen), *row;
+    size_t zp = 0, rp = 0;
+    u32 a = 1, b = 0;
+    u8 hdr[13], tmp[12];
+    if (!f || !z) { if (f) F_CLOSE(f); free(z); return -1; }
+    crc_init();
+    row = (u8 *)malloc(raw);
+    if (!row) { F_CLOSE(f); free(z); return -1; }
+    for (int y = 0; y < h; y++) { row[(size_t)y * (w * 3 + 1)] = 0; memcpy(row + (size_t)y * (w * 3 + 1) + 1, rgb + (size_t)y * w * 3, (size_t)w * 3); }
+    z[zp++] = 0x78; z[zp++] = 0x01;
+    while (rp < raw) {
+        size_t n = raw - rp > 65535 ? 65535 : raw - rp;
+        z[zp++] = (rp + n == raw) ? 1 : 0;
+        z[zp++] = (u8)n; z[zp++] = (u8)(n >> 8); z[zp++] = (u8)~n; z[zp++] = (u8)(~n >> 8);
+        memcpy(z + zp, row + rp, n);
+        for (size_t i = 0; i < n; i++) { a = (a + row[rp + i]) % 65521; b = (b + a) % 65521; }
+        zp += n; rp += n;
+    }
+    be32(z + zp, b << 16 | a); zp += 4;
+    F_WRITE(f, "\x89PNG\r\n\x1a\n", 8);
+    be32(hdr, (u32)w); be32(hdr + 4, (u32)h); hdr[8] = 8; hdr[9] = 2; hdr[10] = 0; hdr[11] = 0; hdr[12] = 0;
+    #define CHUNK(type, data, len) do { u32 c_; be32(tmp, (u32)(len)); memcpy(tmp + 4, type, 4); F_WRITE(f, tmp, 8); \
+        if (len) F_WRITE(f, data, (int)(len)); c_ = crc_upd(0xffffffffu, (const u8 *)type, 4); c_ = crc_upd(c_, (const u8 *)(data), (len)) ^ 0xffffffffu; \
+        be32(tmp, c_); F_WRITE(f, tmp, 4); } while (0)
+    CHUNK("IHDR", hdr, 13);
+    CHUNK("IDAT", z, zp);
+    CHUNK("IEND", (const u8 *)"", 0);
+    F_CLOSE(f);
+    free(z); free(row);
+    return 0;
+}
+
+int gsw_dump(const char *path)
+{
+    int w, h;
+    u8 *rgb;
+    if (!lastfb.valid) return -1;
+    w = (int)lastfb.fbw * 64; if (w < 64) w = 640; if (w > 1024) w = 1024;
+    h = 448;
+    rgb = (u8 *)malloc((size_t)w * (size_t)h * 3);
+    if (!rgb) return -1;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            u32 p = px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y);
+            u8 *o = rgb + ((size_t)y * w + x) * 3;
+            if (lastfb.psm == CT16 || lastfb.psm == CT16S) { o[0] = (u8)((p & 31) << 3); o[1] = (u8)(((p >> 5) & 31) << 3); o[2] = (u8)(((p >> 10) & 31) << 3); }
+            else { o[0] = (u8)p; o[1] = (u8)(p >> 8); o[2] = (u8)(p >> 16); }
+        }
+    int r = png_write(path, rgb, w, h);
+    free(rgb);
+    return r;
+}
+
+/* ---------------------------------------------------------- autotest ---- */
+/* Comprueba que cada direccion de pagina es una biyeccion (detecta tablas mal copiadas) */
+int gsw_selftest(void)
+{
+    static u16 seen[512];
+    int bad = 0;
+    memset(seen, 0, sizeof seen);
+    for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) seen[col8f(x, y)]++;
+    for (int i = 0; i < 256; i++) if (seen[i] != 1) bad++;
+    memset(seen, 0, sizeof seen);
+    for (int y = 0; y < 16; y++) for (int x = 0; x < 32; x++) { u32 v = col4(x, y); if (v < 512) seen[v]++; else bad++; }
+    for (int i = 0; i < 512; i++) if (seen[i] != 1) bad++;
+    memset(seen, 0, sizeof seen);
+    for (int y = 0; y < 8; y++) for (int x = 0; x < 16; x++) seen[col16(x, y)]++;
+    for (int i = 0; i < 128; i++) if (seen[i] != 1) bad++;
+    memset(seen, 0, sizeof seen);
+    for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) seen[col32(x, y)]++;
+    for (int i = 0; i < 64; i++) if (seen[i] != 1) bad++;
+    #define CHK(tab, R, C) do { u8 s_[32]; memset(s_, 0, 32); for (int i_ = 0; i_ < R; i_++) for (int j_ = 0; j_ < C; j_++) s_[tab[i_][j_]]++; \
+        for (int i_ = 0; i_ < 32; i_++) if (s_[i_] != 1) bad++; } while (0)
+    CHK(blk32, 4, 8); CHK(blk32z, 4, 8); CHK(blk16, 8, 4); CHK(blk16s, 8, 4); CHK(blk16z, 8, 4); CHK(blk16sz, 8, 4);
+    return bad;
+}
+
+void gsw_init(void)
+{
+    memset(vram, 0, sizeof vram);
+    memset(&g, 0, sizeof g);
+    memset(clut, 0, sizeof clut);
+    memset(&gif_p1, 0, sizeof gif_p1); memset(&gif_p2, 0, sizeof gif_p2); memset(&gif_p3, 0, sizeof gif_p3);
+    vqn = 0;
+    g.colclamp = 1;
+    lastfb.valid = 0;
+    memset(&gsw_st, 0, sizeof gsw_st);
+}
+
+/* ------------------------------------------------- arranque y por frame -- */
+extern int dma_gs_on;
+extern uint64_t plat_frames;
+static int shot_every = 300, shot_n;
+static const char *shot_dir = ".";
+
+static void gsw_ctor(void) __attribute__((constructor));
+static void gsw_ctor(void)
+{
+    int on =
+#if defined(__PPU__) && !defined(CVS2_GS_ON)
+        0;
+#else
+        1;
+#endif
+#ifndef __PPU__
+    const char *e = getenv("CVS2_GS");
+    if (e) on = atoi(e);
+    if ((e = getenv("CVS2_SHOT_EVERY"))) shot_every = atoi(e);
+    if ((e = getenv("CVS2_SHOT_DIR"))) shot_dir = e;
+    if ((e = getenv("CVS2_GS_RASTER"))) gsw_raster = atoi(e);
+#else
+    shot_dir = "/dev_hdd0/game/CVS2BEN01/USRDIR";
+#endif
+    gsw_init();
+    gsw_enabled = on; dma_gs_on = on;
+    if (on && gsw_selftest()) plat_log("gs: AUTOTEST de tablas FALLA\n");
+}
+
+/* llamar una vez por frame (despues de incrementar plat_frames) */
+void gsw_frame(void)
+{
+    char path[256];
+    if (!gsw_enabled) return;
+    if ((plat_frames % 60) == 0)
+        plat_log("gs: f=%llu kicks=%u prims=%u tris=%u spr=%u px=%u up=%u/%u regw=%u\n", (unsigned long long)plat_frames,
+                 gsw_st.kicks, gsw_st.prims, gsw_st.tris, gsw_st.sprites, gsw_st.pixels, gsw_st.uploads, gsw_st.upload_px, gsw_st.regw);
+    if (shot_every > 0 && plat_frames && (plat_frames % (uint64_t)shot_every) == 0 && shot_n < 40) {
+        snprintf(path, sizeof path, "%s/gs_%05llu.png", shot_dir, (unsigned long long)plat_frames);
+        shot_n++;
+        plat_log("gs: volcado %s -> %d\n", path, gsw_dump(path));
+    }
+}

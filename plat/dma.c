@@ -13,6 +13,20 @@
 #include "runtime.h"
 #include "dma.h"
 #include "plat.h"
+#include "gs_soft.h"
+
+/* VU1 + VIF1 (upstream/src/vu1.c, compilado con ps3/vu1bench) */
+void vu1_mpg(int addr, const uint32_t *data, int ninstr);
+void vu1_mscal(int addr);
+void vu1_vifcode(int cmd, int imm);
+void vu1_stmask(uint32_t m);
+void vu1_strow(const uint32_t *p);
+void vu1_stcol(const uint32_t *p);
+void vu1_unpack(int cmd, int imm, int num, const uint32_t *data);
+int  vu1_unpack_words(int cmd, int num);
+
+/* 1 = los paquetes alimentan a VU1 y al GS por software; 0 = solo se cuentan */
+int dma_gs_on;
 
 #define SCRATCH_BASE 0x70000000u
 #define SCRATCH_SIZE 0x00004000u
@@ -59,6 +73,7 @@ static struct {
 
 static int vif_unpack_words(int cmd, int num)
 {
+    if (dma_gs_on && cmd >= 0x60) return vu1_unpack_words(cmd, num);   /* tiene en cuenta CYCLE */
     if (!num) num = 0x100;                 /* 0 = 256 en VIF */
     switch (cmd) {
     case 0x60: return (num * 4 + 3) / 4;   /* S_32   */
@@ -82,16 +97,20 @@ static int vif_unpack_words(int cmd, int num)
 static void vif_payload(const uint32_t *p, int n)
 {
     switch (vif.cmd) {
-    case 0x20: dma_stat.vif_stmask++; break;
-    case 0x30: dma_stat.vif_strow++; break;
-    case 0x31: dma_stat.vif_stcol++; break;
+    case 0x20: dma_stat.vif_stmask++; if (dma_gs_on) vu1_stmask(p[0]); break;
+    case 0x30: dma_stat.vif_strow++; if (dma_gs_on) vu1_strow(p); break;
+    case 0x31: dma_stat.vif_stcol++; if (dma_gs_on) vu1_stcol(p); break;
     case 0x4a: dma_stat.vif_mpg++; dma_stat.vif_mpg_words += (uint32_t)n;
                for (int i = 0; i < n; i++) dump32(p[i]);
+               if (dma_gs_on) vu1_mpg(vif.imm, p, n / 2);
                break;
     case 0x50:
-    case 0x51: dma_stat.vif_direct += (uint32_t)n / 4; break;
+    case 0x51: dma_stat.vif_direct += (uint32_t)n / 4; if (dma_gs_on) gsw_gif_words(2, p, n & ~3); break;
     default:
-        if (vif.cmd >= 0x60) dma_stat.vif_unpack[vif.cmd & 15]++;
+        if (vif.cmd >= 0x60) {
+            dma_stat.vif_unpack[vif.cmd & 15]++;
+            if (dma_gs_on) vu1_unpack(vif.cmd, vif.imm, vif.num, p);
+        }
         else dma_stat.vif_other++;
         break;
     }
@@ -103,6 +122,12 @@ static void vif_word(uint32_t w)
     if (vif.left > 0) {
         if (vif.bufn < (int)(sizeof vif.buf / sizeof vif.buf[0])) vif.buf[vif.bufn++] = w;
         vif.left--;
+        if ((vif.cmd == 0x50 || vif.cmd == 0x51) && vif.left && vif.bufn >= 1024) {
+            /* DIRECT largo (subidas de textura): se envia al GS por trozos de 256 qwords */
+            dma_stat.vif_direct += (uint32_t)vif.bufn / 4;
+            if (dma_gs_on) gsw_gif_words(2, vif.buf, vif.bufn);
+            vif.bufn = 0;
+        }
         if (!vif.left) { vif_payload(vif.buf, vif.bufn); vif.bufn = 0; }
         return;
     }
@@ -121,9 +146,14 @@ static void vif_word(uint32_t w)
     case 0x4a: vif.left = (vif.num ? vif.num : 256) * 2; vif.bufn = 0; break;
     case 0x50:
     case 0x51: vif.left = (vif.imm ? vif.imm : 65536) * 4; if (vif.left > 262144) vif.left = 262144; vif.bufn = 0; break;
+    case 0x01: case 0x02: case 0x03: case 0x04: case 0x05:
+        if (dma_gs_on) vu1_vifcode(vif.cmd, vif.imm);
+        break;
     case 0x14:
     case 0x15:
-    case 0x17: dma_stat.vif_mscal++; break;
+    case 0x17: dma_stat.vif_mscal++;
+        if (dma_gs_on) vu1_mscal(vif.cmd == 0x17 ? -1 : vif.imm);
+        break;
     default: break;
     }
 }
@@ -140,6 +170,16 @@ static void vif_feed(uint32_t addr, int nwords)
    etiqueta DMA transfiere de verdad. */
 static void gif_parse(uint32_t addr, int qwords)
 {
+    if (dma_gs_on) {                       /* PATH3 al GS por software, en trozos */
+        uint32_t w[1024], a = addr;
+        int left = qwords;
+        while (left > 0) {
+            int c = left > 256 ? 256 : left;
+            for (int i = 0; i < c * 4; i++) w[i] = rd32(a + (uint32_t)i * 4u);
+            gsw_gif_words(3, w, c * 4);
+            a += (uint32_t)c * 16u; left -= c;
+        }
+    }
     while (qwords > 0) {
         uint32_t w0 = rd32(addr), w1 = rd32(addr + 4);
         int nloop = (int)(w0 & 0x7fff), eop = (int)((w0 >> 15) & 1);

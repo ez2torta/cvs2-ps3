@@ -16,6 +16,7 @@
 #include <sys/systime.h>
 #include "pad.h"
 #include "flnative.h"
+#include "gs_soft.h"
 
 #include "runtime.h"
 #include "plat.h"
@@ -507,6 +508,7 @@ void plat_frame(void)
         bench_calls0 = guest_calls;
     }
     plat_frames++;
+    gsw_frame();
     { /* diag: cadena del mando dentro del guest (como CVS2_PAD_CHAIN en PC) */
       static uint32_t pad_prev; static int npad;
       uint32_t pad_now = rd32(0x54abd8u);
