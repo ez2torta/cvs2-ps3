@@ -6,4 +6,5 @@
  * ningun registro salvo la salida (f0 en flSqrt), igual que el thunk de PSP
  * que conserva todos los registros caller-saved. */
 int fl_native_hle(const char *name);
+int vu0_native(uint32_t addr);   /* sceVu0*, por direccion; 1 si lo atendio */
 #endif

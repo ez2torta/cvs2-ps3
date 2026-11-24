@@ -26,7 +26,7 @@ LIBS := -lsysmodule -lsysutil -lrt -lm
 
 GEN := $(ROOT)/build/emit_c/src
 SRC := $(wildcard $(GEN)/fn_*.c) $(GEN)/dispatch.c $(GEN)/hle.c $(GEN)/runtime.c \
-       $(ROOT)/plat/ps3/plat.c $(ROOT)/plat/dma.c $(ROOT)/plat/adxf.c $(ROOT)/plat/pad.c $(ROOT)/plat/cd.c $(ROOT)/plat/flnative.c $(ROOT)/plat/gs_soft.c \
+       $(ROOT)/plat/ps3/plat.c $(ROOT)/plat/dma.c $(ROOT)/plat/adxf.c $(ROOT)/plat/pad.c $(ROOT)/plat/cd.c $(ROOT)/plat/flnative.c $(ROOT)/plat/gs_soft.c $(ROOT)/plat/gs_hle.c \
        $(ROOT)/ps3/bench_ps3/main.c \
        $(ROOT)/build/vu1bench/vu1.c $(ROOT)/build/vu1bench/stubs.c $(ROOT)/ps3/vu1bench/run.c
 OBJ := $(patsubst $(ROOT)/%.c,$(ROOT)/build/ps3_bench/obj/%.o,$(SRC)) \

@@ -697,6 +697,8 @@ static void reg_write(int a, u64 d)
     gsw_st.regw++;
 }
 
+void gsw_reg(int a, uint64_t d) { reg_write(a, d); }
+
 /* ------------------------------------------------------------- GIF ------ */
 typedef struct { int nloop, flg, nreg, reg_i, eop; u8 regs[16]; } gifctx_t;
 static gifctx_t gif_p1, gif_p2, gif_p3;

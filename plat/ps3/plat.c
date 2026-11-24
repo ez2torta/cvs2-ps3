@@ -252,7 +252,8 @@ static struct { uint32_t addr, size; int used; } mblocks[16];
 
 void plat_hle_call(const char *name, uint32_t addr)
 {
-    if (fl_native_hle(name)) return;     /* matematica fl*, flMemcpy: no tocan mas registros que la salida */
+    if (fl_native_hle(name)) return;
+    if (gs_hle_call(name)) return;      /* libgraph: sceGs* sobre el GS por software */
     static const char *seen[600];
     static int nseen;
     int known = 0;
@@ -355,6 +356,7 @@ void plat_hle_call(const char *name, uint32_t addr)
 
 void plat_unimpl(uint32_t addr)
 {
+    if (vu0_native(addr)) return;       /* sceVu0* */
     setret(0);
     switch (addr) {
     case 0x1043f8: {                       /* sbrk */

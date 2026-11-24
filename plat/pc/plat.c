@@ -191,7 +191,8 @@ void plat_watch_wr32(uint32_t a, uint32_t v)
 
 void plat_hle_call(const char *name, uint32_t addr)
 {
-    if (fl_native_hle(name)) return;     /* matematica fl*, flMemcpy */
+    if (fl_native_hle(name)) return;
+    if (gs_hle_call(name)) return;      /* libgraph: sceGs* sobre el GS por software */
     static const char *seen[512];
     static int nseen;
     if (plat_verbose) {
@@ -597,6 +598,7 @@ void plat_bad_sp(uint32_t addr)
 
 void plat_unimpl(uint32_t addr)
 {
+    if (vu0_native(addr)) return;       /* sceVu0* */
     static unsigned n;
     if (plat_verbose && n < 40)
         fprintf(stderr, "[unimpl] %08x ra=%08x a0=%llx a1=%llx a2=%llx\n",
