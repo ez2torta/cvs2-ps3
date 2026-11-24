@@ -92,9 +92,11 @@ void pad_load(const char *path)
     plat_log("pad: %d eventos de %s\n", nev, path);
 }
 
+extern uint32_t sdl_pad_keys(int port) __attribute__((weak));
 static uint32_t keys_now(int port)
 {
     uint32_t k = 0;
+    if (sdl_pad_keys) k |= sdl_pad_keys(port);
     int fr = (int)plat_frames;
     for (int i = 0; i < nev; i++) {
         if (ev[i].port != port || fr < ev[i].frame) continue;

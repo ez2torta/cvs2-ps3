@@ -846,23 +846,27 @@ static int png_write(const char *path, const u8 *rgb, int w, int h)
     return 0;
 }
 
-int gsw_dump(const char *path)
+/* Rellena rgb con la imagen de 640x448 (campo 640x224 con lineas duplicadas). */
+int gsw_get_frame(uint8_t *rgb)
 {
-    int w, h;
-    u8 *rgb;
-    if (!lastfb.valid) return -1;
-    w = (int)lastfb.fbw * 64; if (w < 64) w = 640; if (w > 1024) w = 1024;
-    int sh = (dc.scy1 > 0 && dc.scy1 < 300) ? dc.scy1 + 1 : 448;   /* campo 640x224: se duplican lineas hasta 448 */
-    h = 448;
-    rgb = (u8 *)malloc((size_t)w * (size_t)h * 3);
-    if (!rgb) return -1;
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
+    if (!lastfb.valid) { memset(rgb, 0, 640 * 448 * 3); return -1; }
+    int sh = (dc.scy1 > 0 && dc.scy1 < 300) ? dc.scy1 + 1 : 448;
+    for (int y = 0; y < 448; y++)
+        for (int x = 0; x < 640; x++) {
             u32 p = px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, sh == 448 ? y : y * sh / 448);
-            u8 *o = rgb + ((size_t)y * w + x) * 3;
+            u8 *o = rgb + ((size_t)y * 640 + x) * 3;
             if (lastfb.psm == CT16 || lastfb.psm == CT16S) { o[0] = (u8)((p & 31) << 3); o[1] = (u8)(((p >> 5) & 31) << 3); o[2] = (u8)(((p >> 10) & 31) << 3); }
             else { o[0] = (u8)p; o[1] = (u8)(p >> 8); o[2] = (u8)(p >> 16); }
         }
+    return 0;
+}
+
+int gsw_dump(const char *path)
+{
+    int w = 640, h = 448;
+    u8 *rgb = (u8 *)malloc((size_t)w * h * 3);
+    if (!rgb) return -1;
+    if (gsw_get_frame(rgb) < 0) { free(rgb); return -1; }
     if (gsw_out720 && w == 640) {
         /* 640x448 (relacion 10:7) en un lienzo 1280x720: escala 1.5 bilineal, centrado, barras negras */
         const int OW = 1280, OH = 720, SW = 960, SH = 672, X0 = (OW - SW) / 2, Y0 = (OH - SH) / 2;
@@ -987,6 +991,7 @@ static void gsw_ctor(void)
 }
 
 /* llamar una vez por frame (despues de incrementar plat_frames) */
+extern void sdl_present(void) __attribute__((weak));
 void gsw_frame(void)
 {
     char path[256];
@@ -998,6 +1003,7 @@ void gsw_frame(void)
         shot_n++;
         plat_log("gs: volcado %s -> %d\n", path, gsw_dump(path));
     }
+    if (sdl_present) sdl_present();
     if (gsw_autoclear && lastfb.valid)
         for (int y = 0; y < 224; y++) for (int x = 0; x < 640; x++) px_put((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y, 0, 0xffffffffu);
     if ((plat_frames % 60) == 0)

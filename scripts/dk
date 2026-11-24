@@ -34,6 +34,7 @@ if [ -n "$CVS2_ISO" ] && [ -e "$CVS2_ISO" ]; then
     add_mount "$(dirname "$(readlink -f "$CVS2_ISO")")"
 fi
 
+EXTRA="$EXTRA $DK_EXTRA"
 ENVARGS=
 for v in $(env | sed -n 's/^\(CVS2_[A-Za-z0-9_]*\)=.*/\1/p'); do
     eval "ENVARGS=\"\$ENVARGS -e $v=\\\"\$$v\\\"\""
