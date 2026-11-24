@@ -520,8 +520,21 @@ static void vtx_uv(const vtx_t *v, float *u, float *w)
 }
 
 int gsw_dump_tex(const char *path);
+/* El EE limpia el framebuffer a negro (sprite opaco a pantalla completa) DESPUES de dibujar la escena y el GS real
+   ya la ha mostrado; este GS es sincrono, asi que se guarda una copia antes de ese clear y se muestra esa. */
+static u32 snap[640 * 448]; static int snap_valid, snap_h; static unsigned long long snap_px_mark;
+static void take_snapshot(void)
+{
+    int h = lastfb.hires ? 448 : 224;
+    for (int y = 0; y < h; y++) for (int x = 0; x < 640; x++) snap[y * 640 + x] = px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y);
+    snap_valid = 1; snap_h = h;
+}
 static void draw_sprite(const vtx_t *a, const vtx_t *b)
 {
+    if (!dc.tme && !dc.abe && dc.fbmsk == 0 && lastfb.valid && a->x <= 0 && b->x >= 639 && a->y <= 0 && b->y >= (float)(lastfb.hires ? 447 : 223) &&
+        !(dc.ate && dc.atst == 7 && dc.afail == 2) && gsw_st.pixels - snap_px_mark > 20000) {
+        take_snapshot(); snap_px_mark = gsw_st.pixels;
+    }
     { extern uint64_t plat_frames; static int d; float w_ = fabsf(b->x - a->x), h_ = fabsf(b->y - a->y); if (dc.tme && w_ < 8 && h_ > 100 && d++ < 6) { extern uint32_t vif_src_end; { extern void dma_dump_before(uint32_t, int); if (d == 1) { extern uint32_t dma_peek(uint32_t); static const uint32_t ad[] = {0x45f15c, 0x45f160, 0x45f154, 0x45f158, 0x45edf0, 0x45edd0}; for (int q = 0; q < 6; q++) { union { uint32_t u; float f; } c; c.u = dma_peek(ad[q]); plat_log("GLOB [%06x] = %08x (%g / %d)\n", ad[q], c.u, c.f, (int)c.u); } } } plat_log("STRIPE src_end=%08x path=%d f=%llu (%g,%g)-(%g,%g) tex0=%llx st(%g,%g,%g)-(%g,%g,%g) rgba=%g,%g,%g,%g\n", vif_src_end, cur_path, (unsigned long long)plat_frames, a->x, a->y, b->x, b->y, (unsigned long long)dc.tex0, a->s, a->t, a->q, b->s, b->t, b->q, b->r, b->g, b->b, b->a); } }
     float x0 = a->x < b->x ? a->x : b->x, x1 = a->x < b->x ? b->x : a->x;
     float y0 = a->y < b->y ? a->y : b->y, y1 = a->y < b->y ? b->y : a->y;
@@ -608,8 +621,10 @@ static void draw_line(const vtx_t *a, const vtx_t *b)
 }
 
 /* ------------------------------------------------------------ vertices -- */
+int gsw_skip_until;   /* CVS2_GS_SKIP_UNTIL=N: no rasteriza antes del frame N (avance rapido) */
 static void emit_prim(void)
 {
+    { extern uint64_t plat_frames; if (plat_frames < (uint64_t)gsw_skip_until) { gsw_st.prims++; return; } }
     int type = (int)bits(g.prim, 0, 3);
     ptype[type]++;
     if (!gsw_raster) return;
@@ -883,7 +898,7 @@ int gsw_get_frame(uint8_t *rgb)
     int sh = lastfb.hires ? 448 : (dc.scy1 > 0 && dc.scy1 < 300) ? dc.scy1 + 1 : 448;
     for (int y = 0; y < sh; y++)
         for (int x = 0; x < 640; x++) {
-            u32 p = px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y);
+            u32 p = snap_valid && y < snap_h ? snap[y * 640 + x] : px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y);
             u8 *o = fld + ((size_t)y * 640 + x) * 3;
             if (lastfb.psm == CT16 || lastfb.psm == CT16S) { o[0] = (u8)((p & 31) << 3); o[1] = (u8)(((p >> 5) & 31) << 3); o[2] = (u8)(((p >> 10) & 31) << 3); }
             else { o[0] = (u8)p; o[1] = (u8)(p >> 8); o[2] = (u8)(p >> 16); }
@@ -1022,6 +1037,7 @@ static void gsw_ctor(void)
     if ((e = getenv("CVS2_GS_CLEAR"))) gsw_autoclear = atoi(e);
     if ((e = getenv("CVS2_SHOT_RAW"))) gsw_out720 = !atoi(e);
     if ((e = getenv("CVS2_VFILTER"))) gsw_vfilter = atoi(e);
+    if ((e = getenv("CVS2_GS_SKIP_UNTIL"))) gsw_skip_until = atoi(e);
     if ((e = getenv("CVS2_PROGRESSIVE"))) gsw_progressive = atoi(e);
     if ((e = getenv("CVS2_TEXFILTER"))) gsw_texfilter = atoi(e);
 #else
@@ -1047,6 +1063,7 @@ void gsw_frame(void)
         plat_log("gs: volcado %s -> %d\n", path, gsw_dump(path));
     }
     if (sdl_present) sdl_present();
+    snap_valid = 0; snap_px_mark = gsw_st.pixels;
     if (gsw_autoclear && lastfb.valid)
         for (int y = 0; y < (lastfb.hires ? 448 : 224); y++) for (int x = 0; x < 640; x++) px_put((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y, 0, 0xffffffffu);
     { extern struct { int runs, instr, xgkick, badop, bail; } vu1_st; if ((plat_frames % 60) == 0) plat_log("vu1: runs=%d instr=%d xgkick=%d badop=%d bail=%d\n", vu1_st.runs, vu1_st.instr, vu1_st.xgkick, vu1_st.badop, vu1_st.bail); }

@@ -360,7 +360,7 @@ def exec_insn(st, i):
         st.set(rt, st.mem.rd32(a))
         return
     if k == 'FCVTW':
-        st.fpr[i.d] = int(s32(f32(from_f32(st.fpr[i.t])))) & MASK32
+        st.fpr[(i.w >> 6) & 31] = int(s32(f32(from_f32(st.fpr[i.d])))) & MASK32
         return
     if k == 'FACC':
         raise Unsupported(i.a, i.w, 'FACC fn=%d (FPU no soportada aun)' % i.x)

@@ -422,9 +422,10 @@ void plat_invoke_vblank(void)
 uint64_t plat_frames;
 void plat_frame(void)
 {
-    plat_invoke_vblank();
+    /* se presenta lo dibujado ANTES del vblank: el manejador del juego encola el clear/flip del frame siguiente */
     plat_frames++;
     gsw_frame();
+    plat_invoke_vblank();
     if (plat_verbose && (plat_frames % 60) == 1)
         fprintf(stderr, "[frame] %llu calls=%llu fn=%08x ra=%08x\n", (unsigned long long)plat_frames,
                 (unsigned long long)guest_calls, plat_last_fn, (uint32_t)r[31]);

@@ -143,7 +143,8 @@ int pad_hle(const char *name)
         r[2] = 32;
         return 1;
     }
-    if (!strcmp(name, "scePadGetSlotMax") || !strcmp(name, "scePadGetPortMax")) { r[2] = 1; return 1; }
+    if (!strcmp(name, "scePadGetPortMax")) { r[2] = 2; return 1; }      /* dos puertos (jugador 2) */
+    if (!strcmp(name, "scePadGetSlotMax")) { r[2] = 1; return 1; }
     if (!strcmp(name, "scePadGetModVersion")) { r[2] = 0x0200; return 1; }
     if (!strcmp(name, "scePadInit") || !strcmp(name, "scePadPortOpen") ||
         !strcmp(name, "scePadSetMainMode") || !strcmp(name, "scePadSetActAlign") ||

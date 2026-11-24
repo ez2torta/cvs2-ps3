@@ -163,7 +163,8 @@ def emit_insn(i, out):
         return
 
     if k == 'FCVTW':
-        out.append('fpr[%d] = (uint32_t)(int32_t)ff(fpr[%d]);' % (i.d, i.t))
+        # cvt.w.s fd, fs : fuente fs = i.d (bits 15-11), destino fd = bits 10-6
+        out.append('fpr[%d] = (uint32_t)(int32_t)ff(fpr[%d]);' % ((w >> 6) & 31, i.d))
         return
     if k == 'FACC':
         fs, ft, fd = i.d, i.t, (w >> 6) & 31

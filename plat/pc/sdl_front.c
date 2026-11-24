@@ -4,6 +4,7 @@
  *
  *   flechas = cruceta   Z = X (cruz)   X = O (circulo)   A = cuadrado   S = triangulo
  *   Enter = Start       RShift/Backspace = Select   Q = L1   W = R1   Esc = salir
+ *   Jugador 2: IJKL = cruceta, N = X, M = O, H = cuadrado, Y = triangulo, P = Start, U/O = L1/R1
  *   F = alterna velocidad libre / 60 fps
  */
 #include <SDL2/SDL.h>
@@ -24,20 +25,34 @@ uint32_t sdl_pad_keys(int port)
 {
     const uint8_t *k;
     uint32_t m = 0;
-    if (port != 0 || !inited) return 0;
+    if (port > 1 || !inited) return 0;
     k = SDL_GetKeyboardState(NULL);
-    if (k[SDL_SCANCODE_LEFT])  m |= 0x0080;
-    if (k[SDL_SCANCODE_RIGHT]) m |= 0x0020;
-    if (k[SDL_SCANCODE_UP])    m |= 0x0010;
-    if (k[SDL_SCANCODE_DOWN])  m |= 0x0040;
-    if (k[SDL_SCANCODE_Z])     m |= 0x4000;
-    if (k[SDL_SCANCODE_X])     m |= 0x2000;
-    if (k[SDL_SCANCODE_A])     m |= 0x8000;
-    if (k[SDL_SCANCODE_S])     m |= 0x1000;
-    if (k[SDL_SCANCODE_RETURN]) m |= 0x0008;
-    if (k[SDL_SCANCODE_RSHIFT] || k[SDL_SCANCODE_BACKSPACE]) m |= 0x0001;
-    if (k[SDL_SCANCODE_Q])     m |= 0x0400;
-    if (k[SDL_SCANCODE_W])     m |= 0x0800;
+    if (port == 0) {
+        if (k[SDL_SCANCODE_LEFT])  m |= 0x0080;
+        if (k[SDL_SCANCODE_RIGHT]) m |= 0x0020;
+        if (k[SDL_SCANCODE_UP])    m |= 0x0010;
+        if (k[SDL_SCANCODE_DOWN])  m |= 0x0040;
+        if (k[SDL_SCANCODE_Z])     m |= 0x4000;
+        if (k[SDL_SCANCODE_X])     m |= 0x2000;
+        if (k[SDL_SCANCODE_A])     m |= 0x8000;
+        if (k[SDL_SCANCODE_S])     m |= 0x1000;
+        if (k[SDL_SCANCODE_RETURN]) m |= 0x0008;
+        if (k[SDL_SCANCODE_RSHIFT] || k[SDL_SCANCODE_BACKSPACE]) m |= 0x0001;
+        if (k[SDL_SCANCODE_Q])     m |= 0x0400;
+        if (k[SDL_SCANCODE_W])     m |= 0x0800;
+    } else {                                    /* jugador 2 */
+        if (k[SDL_SCANCODE_J]) m |= 0x0080;
+        if (k[SDL_SCANCODE_L]) m |= 0x0020;
+        if (k[SDL_SCANCODE_I]) m |= 0x0010;
+        if (k[SDL_SCANCODE_K]) m |= 0x0040;
+        if (k[SDL_SCANCODE_N]) m |= 0x4000;
+        if (k[SDL_SCANCODE_M]) m |= 0x2000;
+        if (k[SDL_SCANCODE_H]) m |= 0x8000;
+        if (k[SDL_SCANCODE_Y]) m |= 0x1000;
+        if (k[SDL_SCANCODE_P]) m |= 0x0008;
+        if (k[SDL_SCANCODE_U]) m |= 0x0400;
+        if (k[SDL_SCANCODE_O]) m |= 0x0800;
+    }
     return m;
 }
 
