@@ -360,6 +360,7 @@ typedef struct {
 } drawctx_t;
 
 static drawctx_t dc;
+static unsigned ptype[8], tri_zero;
 
 static void setup_ctx(void)
 {
@@ -516,7 +517,7 @@ static void draw_tri(const vtx_t *a, const vtx_t *b, const vtx_t *c)
     double area = ((double)b->x - a->x) * ((double)c->y - a->y) - ((double)c->x - a->x) * ((double)b->y - a->y);
     int minx, maxx, miny, maxy;
     float ua, va, ub, vb, uc, vc;
-    if (area == 0.0) return;
+    if (area == 0.0) { tri_zero++; { static int d; if (d++ < 6) plat_log("TRI0 a=(%g,%g,z%u) b=(%g,%g,z%u) c=(%g,%g,z%u)\n", a->x, a->y, a->z, b->x, b->y, b->z, c->x, c->y, c->z); } return; }
     {
         float fx0 = a->x < b->x ? a->x : b->x, fx1 = a->x > b->x ? a->x : b->x;
         float fy0 = a->y < b->y ? a->y : b->y, fy1 = a->y > b->y ? a->y : b->y;
@@ -581,6 +582,7 @@ static void draw_line(const vtx_t *a, const vtx_t *b)
 static void emit_prim(void)
 {
     int type = (int)bits(g.prim, 0, 3);
+    ptype[type]++;
     if (!gsw_raster) return;
     setup_ctx();
     { static int dbg; if (dbg < 40 && type == 6 && dc.tme) { dbg++;
@@ -767,6 +769,7 @@ void gs_path1(const uint32_t *mem, int addr)
 {
     int guard = 0;
     if (!gsw_enabled) return;
+    { static int d; if (d++ < 4) { plat_log("KICK addr=%d:", addr); for (int k = 0; k < 8; k++) plat_log(" [%08x %08x %08x %08x]", mem[((addr + k) & 0x3ff) * 4], mem[((addr + k) & 0x3ff) * 4 + 1], mem[((addr + k) & 0x3ff) * 4 + 2], mem[((addr + k) & 0x3ff) * 4 + 3]); plat_log("\n"); } }
     gif_p1.nloop = 0;
     for (;;) {
         u32 q[4];
@@ -964,13 +967,15 @@ void gsw_frame(void)
     if (!gsw_enabled) return;
     /* sceGsSetDefClear/sceGsSwapDBuffDc son HLE vacios: nadie limpia el buffer entre frames.
        Se vuelca antes de limpiar y se limpia el area visible 640x224 (provisional). */
-    if (shot_every > 0 && plat_frames && (plat_frames % (uint64_t)shot_every) == 0 && shot_n < 40) {
+    if (shot_every > 0 && plat_frames && (plat_frames % (uint64_t)shot_every) == 0 && shot_n < 200) {
         snprintf(path, sizeof path, "%s/gs_%05llu.png", shot_dir, (unsigned long long)plat_frames);
         shot_n++;
         plat_log("gs: volcado %s -> %d\n", path, gsw_dump(path));
     }
     if (gsw_autoclear && lastfb.valid)
         for (int y = 0; y < 224; y++) for (int x = 0; x < 640; x++) px_put((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y, 0, 0xffffffffu);
+    if ((plat_frames % 60) == 0)
+        plat_log("gs: types p%u l%u ls%u t%u ts%u tf%u s%u tzero=%u\n", ptype[0], ptype[1], ptype[2], ptype[3], ptype[4], ptype[5], ptype[6], tri_zero);
     if ((plat_frames % 60) == 0)
         plat_log("gs: f=%llu kicks=%u prims=%u tris=%u spr=%u px=%u up=%u/%u regw=%u\n", (unsigned long long)plat_frames,
                  gsw_st.kicks, gsw_st.prims, gsw_st.tris, gsw_st.sprites, gsw_st.pixels, gsw_st.uploads, gsw_st.upload_px, gsw_st.regw);
