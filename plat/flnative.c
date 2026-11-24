@@ -15,6 +15,7 @@ static void pf(uint32_t a, float v) { wr32(a, fb(v)); }
 /* m[i][j] con filas de 4 floats */
 static float mm(uint32_t m, int i, int j) { return gf(m + (uint32_t)(i * 4 + j) * 4u); }
 
+extern uint32_t plat_last_fn;
 int fl_native_hle(const char *name)
 {
     uint32_t a0 = (uint32_t)r[4], a1 = (uint32_t)r[5], a2 = (uint32_t)r[6];
@@ -22,6 +23,7 @@ int fl_native_hle(const char *name)
 
     if (!strcmp(name, "flMemcpy")) {
         int n = (int)a2;
+        if (plat_watch_addr && a0 < plat_watch_addr + plat_watch_size && a0 + (uint32_t)n > plat_watch_addr) plat_log("[watch] flMemcpy dst=%08x src=%08x n=%d fn=%08x ra=%08x\n", a0, a1, n, plat_last_fn, (uint32_t)r[31]);
         if (n <= 0 || a0 == a1) return 1;
         if (a0 + (uint32_t)n <= a1 || a1 + (uint32_t)n <= a0) {
             memcpy(mem_ptr(a0, (uint32_t)n), mem_ptr(a1, (uint32_t)n), (size_t)n);

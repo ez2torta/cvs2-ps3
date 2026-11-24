@@ -345,17 +345,17 @@ def emit_insn(i, out):
                 out.append('fpr[%d] = fb(ff(fpr[%d]) / ff(fpr[%d]));' % (fd, fs, ft))
                 return
             if fn == 5:                  # abs.s
-                out.append('fpr[%d] = fpr[%d] & 0x7fffffffu;' % (fd, ft))
+                out.append('fpr[%d] = fpr[%d] & 0x7fffffffu;' % (fd, fs))
                 return
             if fn == 6:                  # mov.s
                 if fd:
-                    out.append('fpr[%d] = fpr[%d];' % (fd, ft))
+                    out.append('fpr[%d] = fpr[%d];' % (fd, fs))
                 return
             if fn == 7:                  # neg.s
-                out.append('fpr[%d] = fpr[%d] ^ 0x80000000u;' % (fd, ft))
+                out.append('fpr[%d] = fpr[%d] ^ 0x80000000u;' % (fd, fs))
                 return
             if fn == 13:                 # trunc.w.s
-                out.append('fpr[%d] = (uint32_t)(int32_t)ff(fpr[%d]);' % (fd, ft))
+                out.append('fpr[%d] = (uint32_t)(int32_t)ff(fpr[%d]);' % (fd, fs))
                 return
             raise UnsupportedC('COP1 fmt16 fn=%d en %08x' % (fn, i.a))
         if fmt == 20 and fn == 32:       # cvt.s.w

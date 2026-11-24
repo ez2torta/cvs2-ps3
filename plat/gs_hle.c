@@ -159,3 +159,4 @@ int gs_hle_call(const char *name)
     }
     return 0;                                          /* el resto sigue siendo no-op */
 }
+

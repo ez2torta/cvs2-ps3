@@ -20,6 +20,7 @@
 #include "flnative.h"
 #include "gs_soft.h"
 #include "plat.h"
+#include <execinfo.h>
 #include "dma.h"
 #include "adxf.h"
 #include "pad.h"
@@ -186,6 +187,7 @@ static void hle_printf(void)
 
 void plat_watch_wr32(uint32_t a, uint32_t v)
 {
+    { static int nbt; if (getenv("CVS2_WATCH_BT") && nbt < 3 && v == (uint32_t)strtoul(getenv("CVS2_WATCH_BT"), 0, 16)) { void *bt[16]; nbt++; int n = backtrace(bt, 16); fprintf(stderr, "[watch] backtrace:\n"); backtrace_symbols_fd(bt, n, 2); } }
     fprintf(stderr, "[watch] wr32 %08x = %08x fn=%08x ra=%08x\n", a, v, plat_last_fn, (uint32_t)r[31]);
 }
 

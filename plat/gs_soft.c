@@ -24,6 +24,7 @@ typedef uint64_t u64;
 
 #define VRAM_SIZE (4u << 20)
 static u8 vram[VRAM_SIZE];
+static uint32_t ring[24][4]; static int ringn, ringpath[24], cur_path;
 
 int gsw_enabled;            /* procesar paquetes */
 int gsw_raster = 1;
@@ -723,6 +724,7 @@ static void packed(int reg, const u32 *w)
 
 static void gif_qword(gifctx_t *c, const u32 *w)
 {
+    memcpy(ring[ringn % 24], w, 16); ringpath[ringn % 24] = cur_path; ringn++;
     if (c->nloop == 0) {
         c->nloop = (int)(w[0] & 0x7fff);
         c->eop = (int)((w[0] >> 15) & 1);
@@ -754,6 +756,7 @@ static void gif_qword(gifctx_t *c, const u32 *w)
 void gsw_gif_words(int path, const uint32_t *w, int nwords)
 {
     gifctx_t *c = path == 1 ? &gif_p1 : path == 2 ? &gif_p2 : &gif_p3;
+    cur_path = path;
     if (!gsw_enabled) return;
     for (int i = 0; i + 3 < nwords; i += 4) gif_qword(c, w + i);
     gsw_st.gif_qw[path & 3] += (u32)(nwords / 4);
