@@ -814,7 +814,7 @@ void gs_path1(const uint32_t *mem, int addr)
     int guard = 0;
     if (!gsw_enabled) return;
     { static int d; if (d++ < 4) { plat_log("KICK addr=%d:", addr); for (int k = 0; k < 8; k++) plat_log(" [%08x %08x %08x %08x]", mem[((addr + k) & 0x3ff) * 4], mem[((addr + k) & 0x3ff) * 4 + 1], mem[((addr + k) & 0x3ff) * 4 + 2], mem[((addr + k) & 0x3ff) * 4 + 3]); plat_log("\n"); } }
-    { static int dd; extern void vu1_dump(int, int); extern uint64_t plat_frames; if (getenv("CVS2_VIFLOG") && plat_frames >= 900 && mem[addr * 4 + 2] == 0x412 && dd++ == 3) { { extern int vt_run; plat_log("VU1 DUMP vertex kick %d run=%d\n", addr, vt_run); } vu1_dump(addr, 14); } }
+    { static int dd; extern void vu1_dump(int, int); extern uint64_t plat_frames; if (getenv("CVS2_VIFLOG") && plat_frames >= 900 && mem[addr * 4 + 2] == 0x412 && dd++ == 3) { vu1_dump(addr, 14); } }
     gif_p1.nloop = 0;
     for (;;) {
         u32 q[4];
