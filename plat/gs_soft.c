@@ -26,7 +26,8 @@ typedef uint64_t u64;
 static u8 vram[VRAM_SIZE];
 
 int gsw_enabled;            /* procesar paquetes */
-int gsw_raster = 1;         /* rasterizar (si no, solo se actualizan registros y transferencias) */
+int gsw_raster = 1;
+int gsw_autoclear = 1;         /* rasterizar (si no, solo se actualizan registros y transferencias) */
 struct gsw_stats gsw_st;
 
 /* ------------------------------------------------------------ tablas ---- */
@@ -259,6 +260,7 @@ static void tr_start(void)
     tr.acc = 0; tr.accn = 0;
     tr.active = 1;
     gsw_st.uploads++;
+    { static int d; if (d++ < 40) plat_log("gs: upload dbp=%x dbw=%d psm=%x pos=%d,%d size=%dx%d\n", tr.dbp, tr.dbw, tr.dpsm, tr.sx, tr.y, tr.rrw, tr.rrh); }
 }
 
 static void tr_pixel(u32 v)
@@ -487,6 +489,7 @@ static void vtx_uv(const vtx_t *v, float *u, float *w)
     else { float q = v->q != 0.0f ? v->q : 1.0f; *u = v->s / q * (float)tw; *w = v->t / q * (float)th; }
 }
 
+int gsw_dump_tex(const char *path);
 static void draw_sprite(const vtx_t *a, const vtx_t *b)
 {
     float x0 = a->x < b->x ? a->x : b->x, x1 = a->x < b->x ? b->x : a->x;
@@ -579,10 +582,10 @@ static void emit_prim(void)
     int type = (int)bits(g.prim, 0, 3);
     if (!gsw_raster) return;
     setup_ctx();
-    { static int dbg; if (dbg < 12 && type == 6) { dbg++;
-      plat_log("gs: sprite (%.1f,%.1f)-(%.1f,%.1f) z=%u scis=%d,%d,%d,%d fbp=%d fbw=%d psm=%d tme=%d prim=%llx test=%llx\n",
+    { static int dbg; if (dbg < 40 && type == 6 && dc.tme) { dbg++;
+      plat_log("gs: sprite (%.1f,%.1f)-(%.1f,%.1f) z=%u scis=%d,%d,%d,%d fbp=%d fbw=%d psm=%d tme=%d prim=%llx tex0=%llx uv=%.1f,%.1f-%.1f,%.1f fst=%d\n",
         vq[0].x, vq[0].y, vq[1].x, vq[1].y, vq[1].z, dc.scx0, dc.scx1, dc.scy0, dc.scy1, dc.fbp, dc.fbw, dc.fpsm, dc.tme,
-        (unsigned long long)g.prim, (unsigned long long)dc.test); } }
+        (unsigned long long)g.prim, (unsigned long long)dc.tex0, vq[0].u, vq[0].v, vq[1].u, vq[1].v, dc.fst); } }
     switch (type) {
     case 0: { float u, v; vtx_uv(&vq[0], &u, &v);
               fragment((int)floorf(vq[0].x), (int)floorf(vq[0].y), vq[0].z, vq[0].r, vq[0].g, vq[0].b, vq[0].a, u, v); break; }
@@ -854,6 +857,26 @@ int gsw_dump(const char *path)
     return r;
 }
 
+/* diagnostico: vuelca la textura de la ultima TEX0 usada (CT16/CT32) */
+int gsw_dump_tex(const char *path)
+{
+    u64 t0 = dc.tex0;
+    u32 tbp = (u32)bits(t0, 0, 14), tbw = (u32)bits(t0, 14, 6);
+    int psm = (int)bits(t0, 20, 6), w = 256, h = 256;
+    u8 *rgb = (u8 *)malloc((size_t)w * h * 3);
+    if (!rgb) return -1;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        rgba_t c;
+        u32 p = px_get(psm, tbp, tbw, x, y); u8 *o = rgb + ((size_t)y * w + x) * 3;
+        if (psm == CT16 || psm == CT16S) { o[0] = (u8)((p & 31) << 3); o[1] = (u8)(((p >> 5) & 31) << 3); o[2] = (u8)(((p >> 10) & 31) << 3); }
+        else if (psm == CT32 || psm == CT24) { o[0] = (u8)p; o[1] = (u8)(p >> 8); o[2] = (u8)(p >> 16); }
+        else { c = tex_texel(t0, dc.clamp, x, y); o[0] = (u8)c.r; o[1] = (u8)c.g; o[2] = (u8)c.b; }
+    }
+    int r = png_write(path, rgb, w, h);
+    free(rgb);
+    return r;
+}
+
 /* ---------------------------------------------------------- autotest ---- */
 /* Comprueba que cada direccion de pagina es una biyeccion (detecta tablas mal copiadas) */
 int gsw_selftest(void)
@@ -920,6 +943,7 @@ static void gsw_ctor(void)
     if ((e = getenv("CVS2_SHOT_EVERY"))) shot_every = atoi(e);
     if ((e = getenv("CVS2_SHOT_DIR"))) shot_dir = e;
     if ((e = getenv("CVS2_GS_RASTER"))) gsw_raster = atoi(e);
+    if ((e = getenv("CVS2_GS_CLEAR"))) gsw_autoclear = atoi(e);
 #else
     shot_dir = "/dev_hdd0/game/CVS2BEN01/USRDIR";
 #endif
@@ -933,12 +957,16 @@ void gsw_frame(void)
 {
     char path[256];
     if (!gsw_enabled) return;
-    if ((plat_frames % 60) == 0)
-        plat_log("gs: f=%llu kicks=%u prims=%u tris=%u spr=%u px=%u up=%u/%u regw=%u\n", (unsigned long long)plat_frames,
-                 gsw_st.kicks, gsw_st.prims, gsw_st.tris, gsw_st.sprites, gsw_st.pixels, gsw_st.uploads, gsw_st.upload_px, gsw_st.regw);
+    /* sceGsSetDefClear/sceGsSwapDBuffDc son HLE vacios: nadie limpia el buffer entre frames.
+       Se vuelca antes de limpiar y se limpia el area visible 640x224 (provisional). */
     if (shot_every > 0 && plat_frames && (plat_frames % (uint64_t)shot_every) == 0 && shot_n < 40) {
         snprintf(path, sizeof path, "%s/gs_%05llu.png", shot_dir, (unsigned long long)plat_frames);
         shot_n++;
         plat_log("gs: volcado %s -> %d\n", path, gsw_dump(path));
     }
+    if (gsw_autoclear && lastfb.valid)
+        for (int y = 0; y < 224; y++) for (int x = 0; x < 640; x++) px_put((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y, 0, 0xffffffffu);
+    if ((plat_frames % 60) == 0)
+        plat_log("gs: f=%llu kicks=%u prims=%u tris=%u spr=%u px=%u up=%u/%u regw=%u\n", (unsigned long long)plat_frames,
+                 gsw_st.kicks, gsw_st.prims, gsw_st.tris, gsw_st.sprites, gsw_st.pixels, gsw_st.uploads, gsw_st.upload_px, gsw_st.regw);
 }
