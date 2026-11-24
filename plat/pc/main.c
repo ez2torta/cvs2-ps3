@@ -137,7 +137,8 @@ int main(int argc, char **argv)
 
     M = calloc(1, GUEST_SIZE);
     if (!M) { fprintf(stderr, "sin memoria para el guest\n"); return 1; }
-    if (getenv("CVS2_INPUT")) pad_load(getenv("CVS2_INPUT"));
+    /* sin CVS2_INPUT se usa el guion por defecto (L, X: responde "Yes" a la pantalla de memory card) */
+    pad_load(getenv("CVS2_INPUT"));
     { const char *v = getenv("CVS2_VBLANK_FN"); extern uint32_t plat_vblank_fn;
       plat_vblank_fn = v ? (uint32_t)strtoul(v, 0, 16) : 0; }
     { const char *w = getenv("CVS2_WATCH"); plat_watch_addr = w ? (uint32_t)strtoul(w, 0, 16) : 0;
