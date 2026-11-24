@@ -50,10 +50,11 @@ void pad_load(const char *path)
     char b[16384];
     int len = 0;
     if (path && *path) {
-        plat_file *f = plat_file_open(path, 0);
+        FILE *f = fopen(path, "rb");     /* directo: plat_file_open reubica las rutas bajo upstream/fs */
         if (f) {
-            len = plat_file_read(f, b, (int)sizeof b - 1);
-            plat_file_close(f);
+            size_t n;
+            while (len < (int)sizeof b - 1 && (n = fread(b + len, 1, sizeof b - 1 - (size_t)len, f)) > 0) len += (int)n;
+            fclose(f);
         } else {
             plat_log("pad: no puedo abrir %s, uso el guion por defecto\n", path);
         }
@@ -89,7 +90,7 @@ void pad_load(const char *path)
         }
         nev++;
     }
-    plat_log("pad: %d eventos de %s\n", nev, path);
+    plat_log("pad: %d eventos de %s (len=%d)\n", nev, path, len);
 }
 
 extern uint32_t sdl_pad_keys(int port) __attribute__((weak));

@@ -29,6 +29,7 @@ static uint32_t ring[24][4]; static int ringn, ringpath[24], cur_path;
 int gsw_enabled;            /* procesar paquetes */
 int gsw_raster = 1;
 int gsw_autoclear = 1;
+int gsw_zoff;
 int gsw_out720 = 1;       /* volcados en lienzo 1280x720 con barras negras */         /* rasterizar (si no, solo se actualizan registros y transferencias) */
 struct gsw_stats gsw_st;
 
@@ -344,7 +345,7 @@ static rgba_t tex_texel(u64 tex0, u64 clamp, int iu, int iv)
     case CT24: o.r = raw & 255; o.g = raw >> 8 & 255; o.b = raw >> 16 & 255;
         o.a = (g.texa >> 15 & 1) && raw == 0 ? 0 : (int)bits(g.texa, 0, 8); break;
     case CT16: case CT16S: { u32 c = conv16(raw, 0); o.r = c & 255; o.g = c >> 8 & 255; o.b = c >> 16 & 255; o.a = c >> 24; break; }
-    default: { u32 c = clut[raw & 255]; o.r = c & 255; o.g = c >> 8 & 255; o.b = c >> 16 & 255; o.a = c >> 24; break; }
+    default: { u32 c = clut[raw & 255];  o.r = c & 255; o.g = c >> 8 & 255; o.b = c >> 16 & 255; o.a = c >> 24; break; }
     }
     return o;
 }
@@ -474,6 +475,7 @@ static void fragment(int x, int y, u32 z, float fr, float fg, float fb, float fa
         int pass;
         if (dc.zpsm == Z24) zn &= 0xffffffu; else if (dc.zpsm == Z16 || dc.zpsm == Z16S) zn &= 0xffffu;
         switch (dc.ztst) { case 0: pass = 0; break; case 1: pass = 1; break; case 2: pass = zn >= zold; break; default: pass = zn > zold; break; }
+        if (gsw_zoff) pass = 1;
         if (!pass) return;
         z = zn;
     }
@@ -1037,6 +1039,7 @@ static void gsw_ctor(void)
     if ((e = getenv("CVS2_GS_CLEAR"))) gsw_autoclear = atoi(e);
     if ((e = getenv("CVS2_SHOT_RAW"))) gsw_out720 = !atoi(e);
     if ((e = getenv("CVS2_VFILTER"))) gsw_vfilter = atoi(e);
+    if ((e = getenv("CVS2_ZOFF"))) gsw_zoff = atoi(e);
     if ((e = getenv("CVS2_GS_SKIP_UNTIL"))) gsw_skip_until = atoi(e);
     if ((e = getenv("CVS2_PROGRESSIVE"))) gsw_progressive = atoi(e);
     if ((e = getenv("CVS2_TEXFILTER"))) gsw_texfilter = atoi(e);
