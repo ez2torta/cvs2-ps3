@@ -22,7 +22,7 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 
-#define VRAM_SIZE (4u << 20)
+#define VRAM_SIZE (16u << 20)   /* 4 MB de la GS + zona para el buffer progresivo 640x448 */
 static u8 vram[VRAM_SIZE];
 static uint32_t ring[24][4]; static int ringn, ringpath[24], cur_path;
 
@@ -198,7 +198,10 @@ static vtx_t vq[3];
 static int vqn;
 
 /* frame de dibujo mas reciente (para el volcado) */
-static struct { u32 fbp, fbw, psm; int valid; } lastfb;
+static struct { u32 fbp, fbw, psm; int valid, hires; } lastfb;
+int gsw_progressive = 1;   /* dibuja los campos 640x224 a 640x448 (Y x2 en el rasterizador) */
+#define HIRES_BASE 512     /* primera pagina (8 KB) tras los 4 MB de VRAM de la GS */
+static inline int hires_of(int k);
 
 static inline u64 bits(u64 v, int lo, int n) { return (v >> lo) & (n == 64 ? ~0ull : ((1ull << n) - 1)); }
 
@@ -357,11 +360,17 @@ typedef struct {
     u32 zbp, zpsm, zmsk;
     int ate, atst, aref, afail, zte, ztst, date;
     int tcc, tfx, bilinear;
-    int fba;
+    int fba, ys;
 } drawctx_t;
 
 static drawctx_t dc;
 static unsigned ptype[8], tri_zero;
+
+static inline int hires_of(int k)
+{
+    const ctxregs_t *c = &g.c[k];
+    return gsw_progressive && bits(c->frame, 16, 6) == 10 && bits(c->scissor, 48, 11) < 256;
+}
 
 static void setup_ctx(void)
 {
@@ -382,7 +391,12 @@ static void setup_ctx(void)
     dc.tcc = (int)bits(c->tex0, 34, 1); dc.tfx = (int)bits(c->tex0, 35, 2);
     dc.bilinear = bits(c->tex1, 5, 1) != 0 || bits(c->tex1, 6, 3) & 1;
     dc.fba = (int)bits(c->fba, 0, 1);
-    lastfb.fbp = (u32)dc.fbp; lastfb.fbw = (u32)dc.fbw; lastfb.psm = (u32)dc.fpsm; lastfb.valid = 1;
+    dc.ys = hires_of(k) ? 2 : 1;
+    if (dc.ys == 2) {
+        dc.fbp = HIRES_BASE + 2 * dc.fbp; dc.zbp = (u32)(HIRES_BASE + 2 * (int)dc.zbp);
+        dc.scy0 *= 2; dc.scy1 = (dc.scy1 + 1) * 2 - 1;
+    }
+    lastfb.fbp = (u32)dc.fbp; lastfb.fbw = (u32)dc.fbw; lastfb.psm = (u32)dc.fpsm; lastfb.valid = 1; lastfb.hires = dc.ys == 2;
 }
 
 static inline int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
@@ -623,7 +637,7 @@ static void vertex_kick(u32 xr, u32 yr, u32 z, int draw)
     u32 ofx = (u32)bits(g.c[k].xyoffset, 0, 16), ofy = (u32)bits(g.c[k].xyoffset, 32, 16);
     vtx_t v;
     v.x = (float)((int)xr - (int)ofx) / 16.0f;
-    v.y = (float)((int)yr - (int)ofy) / 16.0f;
+    v.y = (float)((int)yr - (int)ofy) / 16.0f * (hires_of(k) ? 2.0f : 1.0f);
     v.z = z;
     v.r = (float)(g.rgbaq & 255); v.g = (float)(g.rgbaq >> 8 & 255); v.b = (float)(g.rgbaq >> 16 & 255); v.a = (float)(g.rgbaq >> 24 & 255);
     { u32 sl = (u32)g.st, sh = (u32)(g.st >> 32), ql = g.q; union { u32 i; float f; } c;
@@ -866,7 +880,7 @@ int gsw_get_frame(uint8_t *rgb)
 {
     static u8 fld[640 * 448 * 3];
     if (!lastfb.valid) { memset(rgb, 0, 640 * 448 * 3); return -1; }
-    int sh = (dc.scy1 > 0 && dc.scy1 < 300) ? dc.scy1 + 1 : 448;
+    int sh = lastfb.hires ? 448 : (dc.scy1 > 0 && dc.scy1 < 300) ? dc.scy1 + 1 : 448;
     for (int y = 0; y < sh; y++)
         for (int x = 0; x < 640; x++) {
             u32 p = px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y);
@@ -1008,6 +1022,7 @@ static void gsw_ctor(void)
     if ((e = getenv("CVS2_GS_CLEAR"))) gsw_autoclear = atoi(e);
     if ((e = getenv("CVS2_SHOT_RAW"))) gsw_out720 = !atoi(e);
     if ((e = getenv("CVS2_VFILTER"))) gsw_vfilter = atoi(e);
+    if ((e = getenv("CVS2_PROGRESSIVE"))) gsw_progressive = atoi(e);
     if ((e = getenv("CVS2_TEXFILTER"))) gsw_texfilter = atoi(e);
 #else
     shot_dir = "/dev_hdd0/game/CVS2BEN01/USRDIR";
@@ -1033,7 +1048,7 @@ void gsw_frame(void)
     }
     if (sdl_present) sdl_present();
     if (gsw_autoclear && lastfb.valid)
-        for (int y = 0; y < 224; y++) for (int x = 0; x < 640; x++) px_put((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y, 0, 0xffffffffu);
+        for (int y = 0; y < (lastfb.hires ? 448 : 224); y++) for (int x = 0; x < 640; x++) px_put((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y, 0, 0xffffffffu);
     { extern struct { int runs, instr, xgkick, badop, bail; } vu1_st; if ((plat_frames % 60) == 0) plat_log("vu1: runs=%d instr=%d xgkick=%d badop=%d bail=%d\n", vu1_st.runs, vu1_st.instr, vu1_st.xgkick, vu1_st.badop, vu1_st.bail); }
     if ((plat_frames % 60) == 0)
         plat_log("gs: types p%u l%u ls%u t%u ts%u tf%u s%u tzero=%u\n", ptype[0], ptype[1], ptype[2], ptype[3], ptype[4], ptype[5], ptype[6], tri_zero);
