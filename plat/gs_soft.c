@@ -494,6 +494,7 @@ static void vtx_uv(const vtx_t *v, float *u, float *w)
 int gsw_dump_tex(const char *path);
 static void draw_sprite(const vtx_t *a, const vtx_t *b)
 {
+    { extern uint64_t plat_frames; static int d; if (dc.tme && plat_frames > 1300 && a->y < 60 && a->x > 300 && d++ < 6) plat_log("STRIPE (%g,%g)-(%g,%g) tex0=%llx clamp=%llx tex1=%llx fst=%d uv(%g,%g)-(%g,%g) st(%g,%g,%g)-(%g,%g,%g)\n", a->x, a->y, b->x, b->y, (unsigned long long)dc.tex0, (unsigned long long)dc.clamp, (unsigned long long)dc.tex1, dc.fst, a->u, a->v, b->u, b->v, a->s, a->t, a->q, b->s, b->t, b->q); }
     float x0 = a->x < b->x ? a->x : b->x, x1 = a->x < b->x ? b->x : a->x;
     float y0 = a->y < b->y ? a->y : b->y, y1 = a->y < b->y ? b->y : a->y;
     int ix0 = (int)floorf(x0 + 0.5f), ix1 = (int)floorf(x1 + 0.5f), iy0 = (int)floorf(y0 + 0.5f), iy1 = (int)floorf(y1 + 0.5f);
@@ -850,12 +851,13 @@ int gsw_dump(const char *path)
     u8 *rgb;
     if (!lastfb.valid) return -1;
     w = (int)lastfb.fbw * 64; if (w < 64) w = 640; if (w > 1024) w = 1024;
+    int sh = (dc.scy1 > 0 && dc.scy1 < 300) ? dc.scy1 + 1 : 448;   /* campo 640x224: se duplican lineas hasta 448 */
     h = 448;
     rgb = (u8 *)malloc((size_t)w * (size_t)h * 3);
     if (!rgb) return -1;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
-            u32 p = px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y);
+            u32 p = px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, sh == 448 ? y : y * sh / 448);
             u8 *o = rgb + ((size_t)y * w + x) * 3;
             if (lastfb.psm == CT16 || lastfb.psm == CT16S) { o[0] = (u8)((p & 31) << 3); o[1] = (u8)(((p >> 5) & 31) << 3); o[2] = (u8)(((p >> 10) & 31) << 3); }
             else { o[0] = (u8)p; o[1] = (u8)(p >> 8); o[2] = (u8)(p >> 16); }
