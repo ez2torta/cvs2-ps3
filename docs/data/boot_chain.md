@@ -269,3 +269,21 @@ CVS2_INPUT=upstream/notes/input_to_match.txt scripts/dk ./build/cvs2_pc
   ver a que buf van esas lecturas.
 - v32 (con el LZSS parcheado) esta compilado en build/ps3_bench/cvs2_bench.pkg pero
   no se pudo subir: la PS3 estaba apagada.
+
+## RESUELTO (2026-11-24): causa real del bloqueo de flTransSS
+
+No era una tabla de transicion sin cargar.  Eran dos fallos del port:
+
+1. **`SCRATCH` era NULL en PS3** (`ps3/bench_ps3/main.c` no lo inicializaba; el main
+   de PC si).  El LZSS de flTransSS descomprime a la scratchpad (0x70000000, global
+   `gp-32624`), asi que en la consola cada acceso iba a la direccion 0 del host.
+2. **Las rutinas fl* escritas a mano en VU0/MMI estaban sustituidas por HLE vacio**:
+   `plat_hle_call` ignoraba todo nombre que empezara por `fl`.  Afectaba a
+   `flMemcpy`, `flmatMul`, `flmatMul33`, `flvecApplyMat(33)`, `flvecNormalize`,
+   `flvecOuterProduct`, `flSqrt` y `apply_mat` (PC y PS3).  Ahora estan en
+   `plat/flnative.c` (mismas formulas que `upstream/src/flmath.c` y `rt.c`).
+
+Con ambos arreglos el bench de PS3 corre 8000 frames en RPCS3 sin el parche
+`CVS2_DIAG_TRANS` (fault=0).  `scripts/diag_trans.sh` ya no hace falta.
+Las notas anteriores de esta seccion (flujo 0x013666c0, ADXF pt=1 fl=2/3) eran
+pistas falsas.  Receta de RPCS3: `scripts/rpcs3_headless.sh`.
