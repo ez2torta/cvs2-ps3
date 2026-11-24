@@ -380,13 +380,14 @@ static void setup_ctx(void)
     dc.afail = (int)bits(c->test, 12, 2); dc.date = (int)bits(c->test, 14, 1);
     dc.zte = (int)bits(c->test, 16, 1); dc.ztst = (int)bits(c->test, 17, 2);
     dc.tcc = (int)bits(c->tex0, 34, 1); dc.tfx = (int)bits(c->tex0, 35, 2);
-    dc.bilinear = bits(c->tex1, 5, 1) != 0;
+    dc.bilinear = bits(c->tex1, 5, 1) != 0 || bits(c->tex1, 6, 3) & 1;
     dc.fba = (int)bits(c->fba, 0, 1);
     lastfb.fbp = (u32)dc.fbp; lastfb.fbw = (u32)dc.fbw; lastfb.psm = (u32)dc.fpsm; lastfb.valid = 1;
 }
 
 static inline int clamp255(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
+int gsw_texfilter = 1;   /* 1 = bilinear de textura segun TEX1 (como la GS) */
 static void fragment(int x, int y, u32 z, float fr, float fg, float fb, float fa, float tu, float tv)
 {
     int r = (int)(fr + 0.5f), gg = (int)(fg + 0.5f), b = (int)(fb + 0.5f), a = (int)(fa + 0.5f);
@@ -402,6 +403,18 @@ static void fragment(int x, int y, u32 z, float fr, float fg, float fb, float fa
     if (dc.tme) {
         rgba_t t;
         int iu = (int)floorf(tu), iv = (int)floorf(tv);
+        if (dc.bilinear && gsw_texfilter) {
+            /* GS: interpolacion bilineal de los 4 texels mas cercanos (tras el CLUT); tu,tv estan en el centro del pixel */
+            float fu = tu - 0.5f, fv = tv - 0.5f;
+            int u0 = (int)floorf(fu), v0 = (int)floorf(fv);
+            int wu = (int)((fu - (float)u0) * 256.0f), wv = (int)((fv - (float)v0) * 256.0f);
+            rgba_t a = tex_texel(dc.tex0, dc.clamp, u0, v0), b = tex_texel(dc.tex0, dc.clamp, u0 + 1, v0);
+            rgba_t c = tex_texel(dc.tex0, dc.clamp, u0, v0 + 1), d = tex_texel(dc.tex0, dc.clamp, u0 + 1, v0 + 1);
+            t.r = (((a.r * (256 - wu) + b.r * wu) * (256 - wv) + (c.r * (256 - wu) + d.r * wu) * wv) >> 16);
+            t.g = (((a.g * (256 - wu) + b.g * wu) * (256 - wv) + (c.g * (256 - wu) + d.g * wu) * wv) >> 16);
+            t.b = (((a.b * (256 - wu) + b.b * wu) * (256 - wv) + (c.b * (256 - wu) + d.b * wu) * wv) >> 16);
+            t.a = (((a.a * (256 - wu) + b.a * wu) * (256 - wv) + (c.a * (256 - wu) + d.a * wu) * wv) >> 16);
+        } else
         t = tex_texel(dc.tex0, dc.clamp, iu, iv);
         switch (dc.tfx) {
         case 0:  /* MODULATE */
@@ -848,17 +861,28 @@ static int png_write(const char *path, const u8 *rgb, int w, int h)
 }
 
 /* Rellena rgb con la imagen de 640x448 (campo 640x224 con lineas duplicadas). */
+int gsw_vfilter = 1;      /* 1 = interpolacion vertical bilineal del campo; 0 = duplicar lineas */
 int gsw_get_frame(uint8_t *rgb)
 {
+    static u8 fld[640 * 448 * 3];
     if (!lastfb.valid) { memset(rgb, 0, 640 * 448 * 3); return -1; }
     int sh = (dc.scy1 > 0 && dc.scy1 < 300) ? dc.scy1 + 1 : 448;
-    for (int y = 0; y < 448; y++)
+    for (int y = 0; y < sh; y++)
         for (int x = 0; x < 640; x++) {
-            u32 p = px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, sh == 448 ? y : y * sh / 448);
-            u8 *o = rgb + ((size_t)y * 640 + x) * 3;
+            u32 p = px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y);
+            u8 *o = fld + ((size_t)y * 640 + x) * 3;
             if (lastfb.psm == CT16 || lastfb.psm == CT16S) { o[0] = (u8)((p & 31) << 3); o[1] = (u8)(((p >> 5) & 31) << 3); o[2] = (u8)(((p >> 10) & 31) << 3); }
             else { o[0] = (u8)p; o[1] = (u8)(p >> 8); o[2] = (u8)(p >> 16); }
         }
+    for (int y = 0; y < 448; y++) {
+        u8 *o = rgb + (size_t)y * 640 * 3;
+        if (sh == 448 || !gsw_vfilter) { memcpy(o, fld + (size_t)(sh == 448 ? y : y * sh / 448) * 640 * 3, 640 * 3); continue; }
+        float fy = ((float)y + 0.5f) * (float)sh / 448.0f - 0.5f;
+        int y0 = (int)floorf(fy); float t = fy - (float)y0;
+        int ya = y0 < 0 ? 0 : y0, yb = y0 + 1 >= sh ? sh - 1 : y0 + 1;
+        const u8 *A = fld + (size_t)ya * 640 * 3, *B = fld + (size_t)yb * 640 * 3;
+        for (int i = 0; i < 640 * 3; i++) o[i] = (u8)(A[i] + (B[i] - A[i]) * t + 0.5f);
+    }
     return 0;
 }
 
@@ -983,6 +1007,8 @@ static void gsw_ctor(void)
     if ((e = getenv("CVS2_GS_RASTER"))) gsw_raster = atoi(e);
     if ((e = getenv("CVS2_GS_CLEAR"))) gsw_autoclear = atoi(e);
     if ((e = getenv("CVS2_SHOT_RAW"))) gsw_out720 = !atoi(e);
+    if ((e = getenv("CVS2_VFILTER"))) gsw_vfilter = atoi(e);
+    if ((e = getenv("CVS2_TEXFILTER"))) gsw_texfilter = atoi(e);
 #else
     shot_dir = "/dev_hdd0/game/CVS2BEN01/USRDIR";
 #endif
