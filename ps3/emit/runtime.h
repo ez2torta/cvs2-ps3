@@ -109,6 +109,10 @@ static inline uint64_t rd64(uint32_t a)
 }
 static inline void wr8(uint32_t a, uint32_t v)
 {
+#ifdef CVS2_WATCH_ALL
+    if (plat_watch_addr && a >= plat_watch_addr && a < plat_watch_addr + plat_watch_size)
+        plat_watch_wr32(a, v & 0xffu);
+#endif
     *mem_ptr(a, 1) = (uint8_t)v;
 }
 static inline void wr16(uint32_t a, uint32_t v)
@@ -134,6 +138,10 @@ static inline void wr32(uint32_t a, uint32_t v)
 }
 static inline void wr64(uint32_t a, uint64_t v)
 {
+#ifdef CVS2_WATCH_ALL
+    if (plat_watch_addr && a >= plat_watch_addr && a < plat_watch_addr + plat_watch_size)
+        plat_watch_wr32(a, (uint32_t)v);
+#endif
 #ifdef CVS2_GUEST_BSWAP
     v = __builtin_bswap64(v);
 #endif

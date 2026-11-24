@@ -15,7 +15,7 @@ BENCH_ICON := $(if $(wildcard $(ROOT)/ps3/bench_ps3/ICON0.png),$(ROOT)/ps3/bench
 TITLE_ID := CVS2BEN01
 CONTENT_ID := UP0001-$(TITLE_ID)_00-0000000000000000
 
-CFLAGS := -O2 -mcpu=cell -mhard-float -mno-altivec -fno-strict-aliasing \
+CFLAGS := $(EXTRA_CFLAGS) -O2 -mcpu=cell -mhard-float -mno-altivec -fno-strict-aliasing \
           -Wall -Wno-unused-variable -Wno-unused-label -Wno-unused-function \
           -Wno-unused-but-set-variable -Wno-missing-field-initializers \
           -I$(ROOT) -I$(ROOT)/build/emit_c/include -I$(PS3DEV)/ppu/include -I$(PS3DEV)/portlibs/ppu/include -I$(ROOT)/include \
@@ -26,7 +26,7 @@ LIBS := -lsysmodule -lsysutil -lrt -lm
 
 GEN := $(ROOT)/build/emit_c/src
 SRC := $(wildcard $(GEN)/fn_*.c) $(GEN)/dispatch.c $(GEN)/hle.c $(GEN)/runtime.c \
-       $(ROOT)/plat/ps3/plat.c $(ROOT)/plat/dma.c $(ROOT)/plat/adxf.c $(ROOT)/plat/pad.c $(ROOT)/plat/cd.c \
+       $(ROOT)/plat/ps3/plat.c $(ROOT)/plat/dma.c $(ROOT)/plat/adxf.c $(ROOT)/plat/pad.c $(ROOT)/plat/cd.c $(ROOT)/plat/flnative.c \
        $(ROOT)/ps3/bench_ps3/main.c \
        $(ROOT)/build/vu1bench/vu1.c $(ROOT)/build/vu1bench/stubs.c $(ROOT)/ps3/vu1bench/run.c
 OBJ := $(patsubst $(ROOT)/%.c,$(ROOT)/build/ps3_bench/obj/%.o,$(SRC)) \

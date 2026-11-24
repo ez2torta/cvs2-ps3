@@ -15,6 +15,7 @@
 #include <sys/thread.h>
 #include <sys/systime.h>
 #include "pad.h"
+#include "flnative.h"
 
 #include "runtime.h"
 #include "plat.h"
@@ -81,7 +82,19 @@ void plat_status(const char *msg)
     fflush(stdout);
 }
 
-void plat_watch_wr32(uint32_t a, uint32_t v) { (void)a; (void)v; }
+void plat_watch_wr32(uint32_t a, uint32_t v)
+{
+    /* DIAG: una linea por (funcion, ra) distinta, con el primer valor escrito y el total */
+    static struct { uint32_t fn, ra, a, v, n; } seen[64];
+    static int ns;
+    uint32_t fn = plat_last_fn, ra = (uint32_t)r[31];
+    for (int i = 0; i < ns; i++)
+        if (seen[i].fn == fn && seen[i].ra == ra) { seen[i].n++; return; }
+    if (ns < 64) {
+        seen[ns].fn = fn; seen[ns].ra = ra; seen[ns].a = a; seen[ns].v = v; seen[ns].n = 1; ns++;
+        plat_log("watch NUEVO writer fn=%08x ra=%08x a=%08x v=%08x (#%d)\n", fn, ra, a, v, ns);
+    }
+}
 
 static uint32_t vblank_handler;
 void plat_set_intc(int cause, uint32_t handler) { if (cause == 2) vblank_handler = handler; }
@@ -238,6 +251,7 @@ static struct { uint32_t addr, size; int used; } mblocks[16];
 
 void plat_hle_call(const char *name, uint32_t addr)
 {
+    if (fl_native_hle(name)) return;     /* matematica fl*, flMemcpy: no tocan mas registros que la salida */
     static const char *seen[600];
     static int nseen;
     int known = 0;

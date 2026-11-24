@@ -44,6 +44,8 @@ static void bench_mem(void)
     printf("[bench] mem: %.2f ns por palabra leida (%u palabras) s=%u\n", ns, n / 4, s);
 }
 
+static uint8_t scratch_mem[0x4000] __attribute__((aligned(64)));
+
 int main(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -51,6 +53,8 @@ int main(int argc, char **argv)
     plat_start_watchdog();
     M = guest_ram;
     HW = hw_page;
+    SCRATCH = scratch_mem;      /* scratchpad del EE (16 KB en 0x70000000): sin esto todo acceso iba a la direccion 0 */
+    memset(SCRATCH, 0, sizeof scratch_mem);
     plat_status("mem-set");
     memset(M, 0, GUEST_RAM);
     memset(HW, 0, HW_SIZE);

@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "runtime.h"
+#include "flnative.h"
 #include "plat.h"
 #include "dma.h"
 #include "adxf.h"
@@ -189,6 +190,7 @@ void plat_watch_wr32(uint32_t a, uint32_t v)
 
 void plat_hle_call(const char *name, uint32_t addr)
 {
+    if (fl_native_hle(name)) return;     /* matematica fl*, flMemcpy */
     static const char *seen[512];
     static int nseen;
     if (plat_verbose) {
