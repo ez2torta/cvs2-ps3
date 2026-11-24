@@ -63,18 +63,19 @@ def emit_insn(i, out):
         return
     if k == 'MOVE':
         if fn == 37:
-            _wr(out, rd, 'gse32((uint32_t)%s)' % _rd(i.s))
+            _wr(out, rd, _rd(i.s))      # or rd,rs,$0: copia de 64 bits
         else:
             _wr(out, rd, _rd(i.s))
         return
     if k == 'BIT':
-        a, b = '(uint32_t)%s' % _rd(rs), '(uint32_t)%s' % _rd(rt)
+        # and/or/xor/nor son logicas de 64 bits en el EE (no tocan solo los 32 bajos)
+        a, b = _rd(rs), _rd(rt)
         e = {36: '%s & %s', 37: '%s | %s', 38: '%s ^ %s', 39: '~(%s | %s)'}[i.x]
-        _wr(out, rd, 'gse32(%s)' % (e % (a, b)))
+        _wr(out, rd, e % (a, b))
         return
     if k == 'BITI':
-        e = {12: '(uint32_t)%s & %s', 13: '(uint32_t)%s | %s', 14: '(uint32_t)%s ^ %s'}[i.x]
-        _wr(out, rt, 'gse32(%s)' % (e % (_rd(rs), _u(i.imm & 0xffff))))
+        e = {12: '%s & %s', 13: '%s | %s', 14: '%s ^ %s'}[i.x]
+        _wr(out, rt, e % (_rd(rs), _u(i.imm & 0xffff)))
         return
     if k == 'CMP':
         if i.x == 42:
@@ -251,9 +252,9 @@ def emit_insn(i, out):
             return
         if fn in (36, 37, 38, 39):
             # solo llega aqui si decode no lo clasifico como BIT/MOVE
-            a, b = '(uint32_t)%s' % _rd(rs), '(uint32_t)%s' % _rd(rt)
+            a, b = _rd(rs), _rd(rt)
             e = {36: '%s & %s', 37: '%s | %s', 38: '%s ^ %s', 39: '~(%s | %s)'}[fn]
-            _wr(out, rd, 'gse32(%s)' % (e % (a, b)))
+            _wr(out, rd, e % (a, b))
             return
         if fn in (48, 49, 50, 51, 52, 53, 54):
             return

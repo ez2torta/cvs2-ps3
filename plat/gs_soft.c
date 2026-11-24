@@ -579,6 +579,10 @@ static void emit_prim(void)
     int type = (int)bits(g.prim, 0, 3);
     if (!gsw_raster) return;
     setup_ctx();
+    { static int dbg; if (dbg < 12 && type == 6) { dbg++;
+      plat_log("gs: sprite (%.1f,%.1f)-(%.1f,%.1f) z=%u scis=%d,%d,%d,%d fbp=%d fbw=%d psm=%d tme=%d prim=%llx test=%llx\n",
+        vq[0].x, vq[0].y, vq[1].x, vq[1].y, vq[1].z, dc.scx0, dc.scx1, dc.scy0, dc.scy1, dc.fbp, dc.fbw, dc.fpsm, dc.tme,
+        (unsigned long long)g.prim, (unsigned long long)dc.test); } }
     switch (type) {
     case 0: { float u, v; vtx_uv(&vq[0], &u, &v);
               fragment((int)floorf(vq[0].x), (int)floorf(vq[0].y), vq[0].z, vq[0].r, vq[0].g, vq[0].b, vq[0].a, u, v); break; }
@@ -882,6 +886,15 @@ void gsw_init(void)
     memset(&gif_p1, 0, sizeof gif_p1); memset(&gif_p2, 0, sizeof gif_p2); memset(&gif_p3, 0, sizeof gif_p3);
     vqn = 0;
     g.colclamp = 1;
+    /* sceGsSetDefDBuffDc/sceGsPutDrawEnv son HLE vacios: el entorno de dibujo por
+       defecto del SDK (640x224 campo, CT32, offset 2048-320/2048-112) se pone aqui. */
+    for (int k = 0; k < 2; k++) {
+        g.c[k].frame = 10ull << 16;
+        g.c[k].zbuf = 140ull;
+        g.c[k].xyoffset = (0x6c00ull) | (0x7000ull << 32);
+        g.c[k].scissor = 639ull << 16 | 223ull << 48;
+        g.c[k].test = 0x30000ull;       /* ZTE=1 ZTST=GEQUAL, ATE off */
+    }
     lastfb.valid = 0;
     memset(&gsw_st, 0, sizeof gsw_st);
 }
