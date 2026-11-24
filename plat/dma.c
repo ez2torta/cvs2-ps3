@@ -94,6 +94,7 @@ static int vif_unpack_words(int cmd, int num)
     }
 }
 
+static uint32_t vif_src_end;
 static void vif_payload(const uint32_t *p, int n)
 {
     switch (vif.cmd) {
@@ -110,7 +111,7 @@ static void vif_payload(const uint32_t *p, int n)
         if (vif.cmd >= 0x60) {
             dma_stat.vif_unpack[vif.cmd & 15]++;
             if (dma_gs_on) {
-                extern uint64_t plat_frames; static int ul; if (getenv("CVS2_VIFLOG") && plat_frames >= 900 && ul++ < 40) fprintf(stderr, "VIF UNPACK cmd=%02x imm=%04x num=%d n=%d [%08x %08x %08x %08x]\n", vif.cmd, vif.imm, vif.num, n, p[0], n > 1 ? p[1] : 0, n > 2 ? p[2] : 0, n > 3 ? p[3] : 0);
+                extern uint64_t plat_frames; static int ul; if (getenv("CVS2_VIFLOG") && plat_frames >= 900 && ul++ < 40) fprintf(stderr, "VIF UNPACK src=%08x..%08x cmd=%02x imm=%04x num=%d n=%d [%08x %08x %08x %08x]\n", vif_src_end - (uint32_t)n * 4u, vif_src_end, vif.cmd, vif.imm, vif.num, n, p[0], n > 1 ? p[1] : 0, n > 2 ? p[2] : 0, n > 3 ? p[3] : 0);
                 vu1_unpack(vif.cmd, vif.imm, vif.num, p);
             }
         }
@@ -166,7 +167,7 @@ static void vif_word(uint32_t w)
 
 static void vif_feed(uint32_t addr, int nwords)
 {
-    for (int i = 0; i < nwords; i++) vif_word(rd32(addr + (uint32_t)i * 4u));
+    for (int i = 0; i < nwords; i++) { vif_src_end = addr + (uint32_t)i * 4u + 4u; vif_word(rd32(addr + (uint32_t)i * 4u)); }
     dma_stat.vif_words += (uint32_t)nwords;
 }
 

@@ -3,6 +3,8 @@
  * y escribiendo la memoria del guest con rd32/wr32 (orden de bytes correcto
  * tambien en la PPU big-endian).  Sin esto eran no-op: las matrices de
  * mundo/camara quedaban sin calcular y flMemcpy no copiaba nada. */
+#include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 #include <string.h>
 #include "runtime.h"
@@ -58,6 +60,9 @@ int fl_native_hle(const char *name)
         for (i = 0; i < 4; i++) for (j = 0; j < 4; j++)
             o[i][j] = mm(a2, 0, j) * mm(a1, i, 0) + mm(a2, 1, j) * mm(a1, i, 1) +
                       mm(a2, 2, j) * mm(a1, i, 2) + mm(a2, 3, j) * mm(a1, i, 3);
+        { static int bl; int bad = 0; for (i = 0; i < 4; i++) for (j = 0; j < 4; j++) if (fabsf(o[i][j]) > 1e30f || o[i][j] != o[i][j]) bad = 1;
+          if (bad && getenv("CVS2_VIFLOG") && bl++ < 3) { fprintf(stderr, "flmatMul BAD dst=%08x a=%08x b=%08x\n", a0, a1, a2);
+            for (i = 0; i < 4; i++) fprintf(stderr, "  A %g %g %g %g | B %g %g %g %g | O %g %g %g %g\n", mm(a1,i,0), mm(a1,i,1), mm(a1,i,2), mm(a1,i,3), mm(a2,i,0), mm(a2,i,1), mm(a2,i,2), mm(a2,i,3), o[i][0], o[i][1], o[i][2], o[i][3]); } }
         for (i = 0; i < 4; i++) for (j = 0; j < 4; j++) pf(a0 + (uint32_t)(i * 4 + j) * 4u, o[i][j]);
         return 1;
     }
@@ -72,6 +77,7 @@ int fl_native_hle(const char *name)
         float x = gf(a0), y = gf(a0 + 4), z = gf(a0 + 8);
         float l = x * x + y * y + z * z;
         float q = l > 0 ? 1.0f / sqrtf(l) : 0;
+        { static int nl; if ((l == 0 || l > 1e30f || l != l) && getenv("CVS2_VIFLOG") && nl++ < 6) fprintf(stderr, "flvecNormalize BAD at=%08x v=(%g %g %g) l=%g\n", a0, x, y, z, l); }
         pf(a0, x * q); pf(a0 + 4, y * q); pf(a0 + 8, z * q);
         return 1;
     }
@@ -195,3 +201,4 @@ int vu0_native(uint32_t addr)
     }
     return 0;
 }
+

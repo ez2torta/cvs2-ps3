@@ -174,14 +174,15 @@ def emit_insn(i, out):
             out.append('%s = fb(sqrtf(fabsf(ff(%s))));' % (D, B))
         elif i.x == 22:
             out.append('%s = fb(ff(%s) / sqrtf(fabsf(ff(%s))));' % (D, A, B))
-        elif i.x in (24, 25, 26):
+        elif i.x in (24, 25, 26):            # adda.s / suba.s / mula.s: solo escriben ACC
             opn = {24: '+', 25: '-', 26: '*'}[i.x]
-            out.append('%s = fb(ff(%s) %s ff(%s));' % (D, A, opn, B))
-        elif i.x in (28, 29, 30, 31):
-            acc = 1 if i.x in (28, 29) else 0
-            opn = '+' if i.x in (28, 30) else '-'
-            out.append('%s = fb(ff(facc[%d]) %s (ff(%s) * ff(%s)));' % (D, acc, opn, A, B))
-            out.append('facc[%d] = %s;' % (acc, D))
+            out.append('facc[0] = fb(ff(%s) %s ff(%s));' % (A, opn, B))
+        elif i.x in (28, 29):                # madd.s / msub.s: fd = ACC +/- fs*ft (ACC no cambia)
+            opn = '+' if i.x == 28 else '-'
+            out.append('%s = fb(ff(facc[0]) %s (ff(%s) * ff(%s)));' % (D, opn, A, B))
+        elif i.x in (30, 31):                # madda.s / msuba.s: ACC = ACC +/- fs*ft
+            opn = '+' if i.x == 30 else '-'
+            out.append('facc[0] = fb(ff(facc[0]) %s (ff(%s) * ff(%s)));' % (opn, A, B))
         else:
             raise UnsupportedC('FACC fn=%d en %08x' % (i.x, i.a))
         return
