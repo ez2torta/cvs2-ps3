@@ -94,7 +94,7 @@ static int vif_unpack_words(int cmd, int num)
     }
 }
 
-static uint32_t vif_src_end;
+uint32_t vif_src_end;
 static void vif_payload(const uint32_t *p, int n)
 {
     switch (vif.cmd) {
@@ -360,3 +360,14 @@ void dma_report(char *out, int n)
 
 /* DIAG (scripts/diag_trans.sh): contador n de flTransSS, visible en el watchdog */
 volatile uint32_t plat_trans_n0, plat_trans_n;
+
+/* depuracion: volcado de qwords guest que terminan en `end` */
+void dma_dump_before(uint32_t end, int qw)
+{
+    for (int i = qw; i > 0; i--) {
+        uint32_t a = end - (uint32_t)i * 16u;
+        fprintf(stderr, "  [%08x] %08x %08x %08x %08x\n", a, rd32(a), rd32(a + 4), rd32(a + 8), rd32(a + 12));
+    }
+}
+
+uint32_t dma_peek(uint32_t a) { return rd32(a); }

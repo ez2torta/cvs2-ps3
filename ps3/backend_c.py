@@ -348,9 +348,8 @@ def emit_insn(i, out):
             if fn == 5:                  # abs.s
                 out.append('fpr[%d] = fpr[%d] & 0x7fffffffu;' % (fd, fs))
                 return
-            if fn == 6:                  # mov.s
-                if fd:
-                    out.append('fpr[%d] = fpr[%d];' % (fd, fs))
+            if fn == 6:                  # mov.s (f0 es un registro real, no hay registro cero en el FPU)
+                out.append('fpr[%d] = fpr[%d];' % (fd, fs))
                 return
             if fn == 7:                  # neg.s
                 out.append('fpr[%d] = fpr[%d] ^ 0x80000000u;' % (fd, fs))

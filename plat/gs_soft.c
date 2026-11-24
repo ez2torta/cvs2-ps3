@@ -522,7 +522,7 @@ static void vtx_uv(const vtx_t *v, float *u, float *w)
 int gsw_dump_tex(const char *path);
 static void draw_sprite(const vtx_t *a, const vtx_t *b)
 {
-    { extern uint64_t plat_frames; static int d; if (dc.tme && plat_frames > 1300 && a->y < 60 && a->x > 300 && d++ < 6) plat_log("STRIPE (%g,%g)-(%g,%g) tex0=%llx clamp=%llx tex1=%llx fst=%d uv(%g,%g)-(%g,%g) st(%g,%g,%g)-(%g,%g,%g)\n", a->x, a->y, b->x, b->y, (unsigned long long)dc.tex0, (unsigned long long)dc.clamp, (unsigned long long)dc.tex1, dc.fst, a->u, a->v, b->u, b->v, a->s, a->t, a->q, b->s, b->t, b->q); }
+    { extern uint64_t plat_frames; static int d; float w_ = fabsf(b->x - a->x), h_ = fabsf(b->y - a->y); if (dc.tme && w_ < 8 && h_ > 100 && d++ < 6) { extern uint32_t vif_src_end; { extern void dma_dump_before(uint32_t, int); if (d == 1) { extern uint32_t dma_peek(uint32_t); static const uint32_t ad[] = {0x45f15c, 0x45f160, 0x45f154, 0x45f158, 0x45edf0, 0x45edd0}; for (int q = 0; q < 6; q++) { union { uint32_t u; float f; } c; c.u = dma_peek(ad[q]); plat_log("GLOB [%06x] = %08x (%g / %d)\n", ad[q], c.u, c.f, (int)c.u); } } } plat_log("STRIPE src_end=%08x path=%d f=%llu (%g,%g)-(%g,%g) tex0=%llx st(%g,%g,%g)-(%g,%g,%g) rgba=%g,%g,%g,%g\n", vif_src_end, cur_path, (unsigned long long)plat_frames, a->x, a->y, b->x, b->y, (unsigned long long)dc.tex0, a->s, a->t, a->q, b->s, b->t, b->q, b->r, b->g, b->b, b->a); } }
     float x0 = a->x < b->x ? a->x : b->x, x1 = a->x < b->x ? b->x : a->x;
     float y0 = a->y < b->y ? a->y : b->y, y1 = a->y < b->y ? b->y : a->y;
     int ix0 = (int)floorf(x0 + 0.5f), ix1 = (int)floorf(x1 + 0.5f), iy0 = (int)floorf(y0 + 0.5f), iy1 = (int)floorf(y1 + 0.5f);
