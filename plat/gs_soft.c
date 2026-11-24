@@ -28,7 +28,8 @@ static uint32_t ring[24][4]; static int ringn, ringpath[24], cur_path;
 
 int gsw_enabled;            /* procesar paquetes */
 int gsw_raster = 1;
-int gsw_autoclear = 1;         /* rasterizar (si no, solo se actualizan registros y transferencias) */
+int gsw_autoclear = 1;
+int gsw_out720 = 1;       /* volcados en lienzo 1280x720 con barras negras */         /* rasterizar (si no, solo se actualizan registros y transferencias) */
 struct gsw_stats gsw_st;
 
 /* ------------------------------------------------------------ tablas ---- */
@@ -862,6 +863,28 @@ int gsw_dump(const char *path)
             if (lastfb.psm == CT16 || lastfb.psm == CT16S) { o[0] = (u8)((p & 31) << 3); o[1] = (u8)(((p >> 5) & 31) << 3); o[2] = (u8)(((p >> 10) & 31) << 3); }
             else { o[0] = (u8)p; o[1] = (u8)(p >> 8); o[2] = (u8)(p >> 16); }
         }
+    if (gsw_out720 && w == 640) {
+        /* 640x448 (relacion 10:7) en un lienzo 1280x720: escala 1.5 bilineal, centrado, barras negras */
+        const int OW = 1280, OH = 720, SW = 960, SH = 672, X0 = (OW - SW) / 2, Y0 = (OH - SH) / 2;
+        u8 *out = (u8 *)calloc((size_t)OW * OH, 3);
+        if (!out) { free(rgb); return -1; }
+        for (int y = 0; y < SH; y++) {
+            float fy = ((float)y + 0.5f) / 1.5f - 0.5f; int y0 = (int)floorf(fy); float ty = fy - (float)y0;
+            int ya = y0 < 0 ? 0 : y0, yb = y0 + 1 > 447 ? 447 : y0 + 1;
+            for (int x = 0; x < SW; x++) {
+                float fx = ((float)x + 0.5f) / 1.5f - 0.5f; int x0 = (int)floorf(fx); float tx = fx - (float)x0;
+                int xa = x0 < 0 ? 0 : x0, xb = x0 + 1 > 639 ? 639 : x0 + 1;
+                for (int c = 0; c < 3; c++) {
+                    float v = (rgb[((size_t)ya * 640 + xa) * 3 + c] * (1 - tx) + rgb[((size_t)ya * 640 + xb) * 3 + c] * tx) * (1 - ty) +
+                              (rgb[((size_t)yb * 640 + xa) * 3 + c] * (1 - tx) + rgb[((size_t)yb * 640 + xb) * 3 + c] * tx) * ty;
+                    out[((size_t)(y + Y0) * OW + x + X0) * 3 + c] = (u8)(v + 0.5f);
+                }
+            }
+        }
+        int r2 = png_write(path, out, OW, OH);
+        free(out); free(rgb);
+        return r2;
+    }
     int r = png_write(path, rgb, w, h);
     free(rgb);
     return r;
@@ -954,6 +977,7 @@ static void gsw_ctor(void)
     if ((e = getenv("CVS2_SHOT_DIR"))) shot_dir = e;
     if ((e = getenv("CVS2_GS_RASTER"))) gsw_raster = atoi(e);
     if ((e = getenv("CVS2_GS_CLEAR"))) gsw_autoclear = atoi(e);
+    if ((e = getenv("CVS2_SHOT_RAW"))) gsw_out720 = !atoi(e);
 #else
     shot_dir = "/dev_hdd0/game/CVS2BEN01/USRDIR";
 #endif
