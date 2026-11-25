@@ -23,7 +23,7 @@ typedef uint32_t u32;
 typedef uint64_t u64;
 
 #define VRAM_SIZE (16u << 20)   /* 4 MB de la GS + zona para el buffer progresivo 640x448 */
-static u8 vram[VRAM_SIZE];
+static u8 vram[VRAM_SIZE] __attribute__((aligned(16)));
 static uint32_t ring[24][4]; static int ringn, ringpath[24], cur_path;
 
 int gsw_enabled;            /* procesar paquetes */
@@ -190,10 +190,29 @@ static void fill_rect(int psm, u32 bp, u32 bw, int x0, int x1, int y0, int y1, u
     if (psm == CT32 || psm == Z32 || psm == CT24 || psm == Z24) {
         const u8 (*blk)[8] = (psm == Z32 || psm == Z24) ? blk32z : blk32;
         if (psm == CT24 || psm == Z24) wmask &= 0xffffffu;
+        /* bloques de 8x8 completamente cubiertos con valor constante y mascara completa: 64 palabras contiguas */
+        int ybs = (y0 + 7) & ~7, ybe = y1 & ~7, xbs = (x0 + 7) & ~7, xbe = x1 & ~7;
+        int fast = wmask == 0xffffffffu && ybs < ybe && xbs < xbe;
+        if (fast) {
+            u32 pw = v;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            pw = __builtin_bswap32(v);          /* la VRAM guarda las palabras en little-endian */
+#endif
+            for (int by = ybs; by < ybe; by += 8) {
+                const u8 *br = blk[(by >> 3) & 3];
+                for (int bx = xbs; bx < xbe; bx += 8) {
+                    u32 a = bp * 64u + (u32)(by >> 5) * bw * 2048u + (u32)(bx >> 6) * 2048u + br[(bx >> 3) & 7] * 64u;
+                    u32 *d = (u32 *)(vram + ((a * 4u) & (VRAM_SIZE - 1)));
+                    for (int i = 0; i < 64; i++) d[i] = pw;
+                }
+            }
+        }
         for (int y = y0; y < y1; y++) {
             const u8 *br = blk[(y >> 3) & 3];
             u32 rowp = bp * 64u + (u32)(y >> 5) * bw * 2048u + (u32)(((y >> 1) & 3) * 16 + (y & 1) * 2);
+            int inrow = fast && y >= ybs && y < ybe;
             for (int x = x0; x < x1; x++) {
+                if (inrow && x >= xbs && x < xbe) { x = xbe - 1; continue; }
                 u32 a = rowp + (u32)(x >> 6) * 2048u + br[(x >> 3) & 7] * 64u + (u32)(((x >> 1) & 3) * 4 + (x & 1));
                 if (wmask == 0xffffffffu) st32(a, v); else st32(a, (ld32(a) & ~wmask) | (v & wmask));
             }
@@ -202,6 +221,19 @@ static void fill_rect(int psm, u32 bp, u32 bw, int x0, int x1, int y0, int y1, u
     }
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++) px_put(psm, bp, bw, x, y, v, wmask);
+}
+
+
+/* lee una fila de 640 pixeles de 32 bits (CT32/CT24) calculando por fila lo que no cambia con x */
+static void read_row32(u32 bp, u32 bw, int y, u32 *out)
+{
+    const u8 *br;
+    u32 rowp;
+    if (!bw) bw = 1;
+    br = blk32[(y >> 3) & 3];
+    rowp = bp * 64u + (u32)(y >> 5) * bw * 2048u + (u32)(((y >> 1) & 3) * 16 + (y & 1) * 2);
+    for (int x = 0; x < 640; x++)
+        out[x] = ld32(rowp + (u32)(x >> 6) * 2048u + br[(x >> 3) & 7] * 64u + (u32)(((x >> 1) & 3) * 4 + (x & 1)));
 }
 
 /* --------------------------------------------------------- registros ---- */
@@ -557,14 +589,29 @@ static void vtx_uv(const vtx_t *v, float *u, float *w)
 }
 
 int gsw_dump_tex(const char *path);
+
+/* perfilador por categorias (solo PPU): ticks del timebase */
+uint64_t prof_cat[8];     /* 0 instantanea, 1 sprite liso, 2 sprite con textura, 3 triangulos, 4 get_frame, 5 autoclear, 6 subidas/copias */
+#ifdef __PPU__
+static inline uint64_t ptb(void) { uint64_t t; __asm__ volatile ("mftb %0" : "=r"(t)); return t; }
+#define PROF_BEGIN() uint64_t _pt0 = ptb()
+#define PROF_END(c) (prof_cat[c] += ptb() - _pt0)
+#else
+#define PROF_BEGIN() (void)0
+#define PROF_END(c) (void)0
+#endif
+
 /* El EE limpia el framebuffer a negro (sprite opaco a pantalla completa) DESPUES de dibujar la escena y el GS real
    ya la ha mostrado; este GS es sincrono, asi que se guarda una copia antes de ese clear y se muestra esa. */
 static u32 snap[640 * 448]; static int snap_valid, snap_h; static unsigned long long snap_px_mark;
 static void take_snapshot(void)
 {
+    PROF_BEGIN();
     int h = lastfb.hires ? 448 : 224;
-    for (int y = 0; y < h; y++) for (int x = 0; x < 640; x++) snap[y * 640 + x] = px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y);
+    if (lastfb.psm == CT32 || lastfb.psm == CT24) for (int y = 0; y < h; y++) read_row32(lastfb.fbp * 32u, lastfb.fbw, y, snap + y * 640);
+    else for (int y = 0; y < h; y++) for (int x = 0; x < 640; x++) snap[y * 640 + x] = px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y);
     snap_valid = 1; snap_h = h;
+    PROF_END(0);
 }
 static void draw_sprite(const vtx_t *a, const vtx_t *b)
 {
@@ -716,8 +763,8 @@ static void emit_prim(void)
     case 0: { float u, v; vtx_uv(&vq[0], &u, &v);
               fragment((int)floorf(vq[0].x), (int)floorf(vq[0].y), vq[0].z, vq[0].r, vq[0].g, vq[0].b, vq[0].a, u, v); break; }
     case 1: case 2: draw_line(&vq[0], &vq[1]); break;
-    case 3: case 4: case 5: draw_tri(&vq[0], &vq[1], &vq[2]); break;
-    case 6: draw_sprite(&vq[0], &vq[1]); break;
+    case 3: case 4: case 5: { PROF_BEGIN(); draw_tri(&vq[0], &vq[1], &vq[2]); PROF_END(3); } break;
+    case 6: { PROF_BEGIN(); draw_sprite(&vq[0], &vq[1]); PROF_END(dc.tme ? 2 : 1); } break;
     default: break;
     }
     gsw_st.prims++;
@@ -1000,16 +1047,22 @@ static int png_write(const char *path, const u8 *rgb, int w, int h)
 int gsw_vfilter = 1;      /* 1 = interpolacion vertical bilineal del campo; 0 = duplicar lineas */
 int gsw_get_frame(uint8_t *rgb)
 {
+    PROF_BEGIN();
     static u8 fld[640 * 448 * 3];
     if (!lastfb.valid) { memset(rgb, 0, 640 * 448 * 3); return -1; }
     int sh = lastfb.hires ? 448 : (dc.scy1 > 0 && dc.scy1 < 300) ? dc.scy1 + 1 : 448;
-    for (int y = 0; y < sh; y++)
+    static u32 rowbuf[640];
+    for (int y = 0; y < sh; y++) {
+        const u32 *src = 0;
+        if (snap_valid && y < snap_h) src = snap + y * 640;
+        else if (lastfb.psm == CT32 || lastfb.psm == CT24) { read_row32(lastfb.fbp * 32u, lastfb.fbw, y, rowbuf); src = rowbuf; }
         for (int x = 0; x < 640; x++) {
-            u32 p = snap_valid && y < snap_h ? snap[y * 640 + x] : px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y);
+            u32 p = src ? src[x] : px_get((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y);
             u8 *o = fld + ((size_t)y * 640 + x) * 3;
             if (lastfb.psm == CT16 || lastfb.psm == CT16S) { o[0] = (u8)((p & 31) << 3); o[1] = (u8)(((p >> 5) & 31) << 3); o[2] = (u8)(((p >> 10) & 31) << 3); }
             else { o[0] = (u8)p; o[1] = (u8)(p >> 8); o[2] = (u8)(p >> 16); }
         }
+    }
     for (int y = 0; y < 448; y++) {
         u8 *o = rgb + (size_t)y * 640 * 3;
         if (sh == 448 || !gsw_vfilter) { memcpy(o, fld + (size_t)(sh == 448 ? y : y * sh / 448) * 640 * 3, 640 * 3); continue; }
@@ -1019,6 +1072,7 @@ int gsw_get_frame(uint8_t *rgb)
         const u8 *A = fld + (size_t)ya * 640 * 3, *B = fld + (size_t)yb * 640 * 3;
         for (int i = 0; i < 640 * 3; i++) o[i] = (u8)(A[i] + (B[i] - A[i]) * t + 0.5f);
     }
+    PROF_END(4);
     return 0;
 }
 
@@ -1172,8 +1226,10 @@ void gsw_frame(void)
     }
     if (sdl_present) sdl_present();
     snap_valid = 0; snap_px_mark = gsw_st.pixels;
+    { PROF_BEGIN();
     if (gsw_autoclear && lastfb.valid)
-        for (int y = 0; y < (lastfb.hires ? 448 : 224); y++) for (int x = 0; x < 640; x++) px_put((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, x, y, 0, 0xffffffffu);
+        fill_rect((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, 0, 640, 0, lastfb.hires ? 448 : 224, 0, 0xffffffffu);
+    PROF_END(5); }
     { extern struct { int runs, instr, xgkick, badop, bail; } vu1_st; if ((plat_frames % 60) == 0) plat_log("vu1: runs=%d instr=%d xgkick=%d badop=%d bail=%d\n", vu1_st.runs, vu1_st.instr, vu1_st.xgkick, vu1_st.badop, vu1_st.bail); }
     if ((plat_frames % 60) == 0)
         plat_log("gs: types p%u l%u ls%u t%u ts%u tf%u s%u tzero=%u\n", ptype[0], ptype[1], ptype[2], ptype[3], ptype[4], ptype[5], ptype[6], tri_zero);

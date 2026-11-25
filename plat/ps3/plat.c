@@ -557,7 +557,8 @@ void plat_frame(void)
 #ifdef CVS2_GAME
     { /* perfil cada 120 frames: ms por frame de logica / VU1 / GS (raster) / presentacion */
       extern uint64_t prof_vu1, prof_gs, prof_present;
-      static uint64_t t_prev, v_prev, g_prev, p_prev, f_prev, c_prev;
+      static uint64_t t_prev, v_prev, g_prev, p_prev, f_prev, c_prev, cat_prev[8];
+      extern uint64_t prof_cat[8];
       if ((plat_frames % 120) == 0) {
         uint64_t now = tb_read();
         if (t_prev) {
@@ -570,7 +571,12 @@ void plat_frame(void)
                      (unsigned long long)plat_frames, tot, 1000.0 / tot, v, g, p, tot - v - g - p,
                      (double)(guest_calls - c_prev) / nf);
             plat_status(b);
+            snprintf(b, sizeof b, "perf2 snap=%.1f spr_liso=%.1f spr_tex=%.1f tris=%.1f getframe=%.1f autoclear=%.1f (ms/frame)",
+                     (double)(prof_cat[0] - cat_prev[0]) * k, (double)(prof_cat[1] - cat_prev[1]) * k, (double)(prof_cat[2] - cat_prev[2]) * k,
+                     (double)(prof_cat[3] - cat_prev[3]) * k, (double)(prof_cat[4] - cat_prev[4]) * k, (double)(prof_cat[5] - cat_prev[5]) * k);
+            plat_status(b);
         }
+        for (int q = 0; q < 8; q++) cat_prev[q] = prof_cat[q];
         t_prev = now; v_prev = prof_vu1; g_prev = prof_gs; p_prev = prof_present; f_prev = plat_frames; c_prev = guest_calls;
       }
     }

@@ -13,7 +13,7 @@
 # Con el bench real consume ~600 MB y llega a 4000+ frames en ~1 min.
 set -e
 U=/DATA/rpcs3/cfg/rpcs3/dev_hdd0/game/CVS2BEN01/USRDIR
-cp "$(dirname "$0")/../build/ps3_bench/pkg/USRDIR/RELOAD.SELF" "$U/RELOAD.SELF"
+cp "$(dirname "$0")/../${RPCS3_PKGDIR:-build/ps3_bench}/pkg/USRDIR/RELOAD.SELF" "$U/RELOAD.SELF"
 rm -f "$U/cvs2_bench.txt"
 docker rm -f rprun >/dev/null 2>&1 || true
 docker run -d --name rprun --memory 3g --memory-swap 3g --cpus 4 --oom-score-adj 1000 \
