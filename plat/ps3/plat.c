@@ -335,7 +335,11 @@ void plat_hle_call(const char *name, uint32_t addr)
     if (!strncmp(name, "ADXT_", 5) || !strncmp(name, "ADXF_", 5)) return;
 
     { static int pad_inited;
-      if (!pad_inited) { pad_load("cvs2_input.txt"); pad_inited = 1; }
+      if (!pad_inited) {
+#ifndef CVS2_GAME                       /* el juego solo usa el mando real: sin guion de pruebas */
+          pad_load("cvs2_input.txt");
+#endif
+          pad_inited = 1; }
       if (pad_hle(name)) return; }
 
     if (!strcmp(name, "sceDmaReset")) { setret(0); return; }

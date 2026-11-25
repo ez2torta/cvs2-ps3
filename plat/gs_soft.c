@@ -902,7 +902,8 @@ static void gsw_gif_words_impl(int path, const uint32_t *w, int nwords)
 }
 
 /* XGKICK: `mem` es la memoria de datos de VU1 (1024 quadwords), addr en quadwords */
-void gs_path1(const uint32_t *mem, int addr)
+static void gs_path1_impl(const uint32_t *mem, int addr)
+
 {
     int guard = 0;
     if (!gsw_enabled) return;
@@ -922,6 +923,19 @@ void gs_path1(const uint32_t *mem, int addr)
     }
     gsw_st.kicks++;
 }
+void gs_path1(const uint32_t *mem, int addr)
+{
+#ifdef __PPU__
+    uint64_t t0, t1;
+    __asm__ volatile ("mftb %0" : "=r"(t0));
+    gs_path1_impl(mem, addr);
+    __asm__ volatile ("mftb %0" : "=r"(t1));
+    prof_gs += t1 - t0;
+#else
+    gs_path1_impl(mem, addr);
+#endif
+}
+
 
 /* ------------------------------------------------------------- PNG ------ */
 static u32 crc_tab[256];
