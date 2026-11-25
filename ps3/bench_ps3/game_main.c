@@ -48,6 +48,9 @@ static uint8_t scratch_mem[0x4000] __attribute__((aligned(64)));
 int main(int argc, char **argv)
 {
     (void)argc; (void)argv;
+    /* ajustes de velocidad para la PPU: campo 640x224 (la mitad de pixeles que el
+       progresivo 640x448 del PC) y lineas duplicadas en vez de interpolar */
+    { extern int gsw_progressive, gsw_vfilter; gsw_progressive = 0; gsw_vfilter = 0; }
     plat_status("main-enter");
     plat_start_watchdog();
     M = guest_ram;

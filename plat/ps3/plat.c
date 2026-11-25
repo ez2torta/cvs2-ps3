@@ -550,6 +550,27 @@ void plat_frame(void)
         uprev = dma_stat.vif_unpack[0xc]; sprev = dma_stat.sends[1];
       }
     }
+#ifdef CVS2_GAME
+    { /* perfil cada 120 frames: ms por frame de logica / VU1 / GS (raster) / presentacion */
+      extern uint64_t prof_vu1, prof_gs, prof_present;
+      static uint64_t t_prev, v_prev, g_prev, p_prev, f_prev, c_prev;
+      if ((plat_frames % 120) == 0) {
+        uint64_t now = tb_read();
+        if (t_prev) {
+            double nf = (double)(plat_frames - f_prev);
+            double k = 1000.0 / ((double)bench_hz * nf);
+            double tot = (double)(now - t_prev) * k, v = (double)(prof_vu1 - v_prev) * k,
+                   g = (double)(prof_gs - g_prev) * k, p = (double)(prof_present - p_prev) * k;
+            char b[240];
+            snprintf(b, sizeof b, "perf f=%llu total=%.1fms (%.1f fps) vu1=%.1f gs=%.1f present=%.1f logica=%.1f calls/f=%.0f",
+                     (unsigned long long)plat_frames, tot, 1000.0 / tot, v, g, p, tot - v - g - p,
+                     (double)(guest_calls - c_prev) / nf);
+            plat_status(b);
+        }
+        t_prev = now; v_prev = prof_vu1; g_prev = prof_gs; p_prev = prof_present; f_prev = plat_frames; c_prev = guest_calls;
+      }
+    }
+#endif
     if (plat_frames >= (uint64_t)bench_goal) report_and_exit();
 }
 

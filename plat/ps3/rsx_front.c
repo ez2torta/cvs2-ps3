@@ -42,6 +42,7 @@ static uint16_t *xmap, *ymap;
 static uint32_t *line;
 static padInfo pinfo;
 static uint64_t nflip, t_first, hz;
+static int present_every = 2;
 
 static void sysutil_cb(u64 status, u64 param, void *usrdata)
 {
@@ -147,13 +148,21 @@ static void blit(uint32_t *dst)
     }
 }
 
+extern uint64_t prof_present;
+static inline uint64_t tbr(void) { uint64_t t; __asm__ volatile ("mftb %0" : "=r"(t)); return t; }
+
 void sdl_present(void)
 {
+    uint64_t tp0 = tbr();
     uint32_t *dst;
+    extern uint64_t plat_frames;
     if (!inited) init();
     sysUtilCheckCallback();
     if (quit_req) { extern void plat_stop(void); plat_stop(); }
     if (dead) return;
+    /* presentar solo 1 de cada PRESENT_EVERY frames: la conversion y el escalado
+       cuestan lo suyo en la PPU; la logica sigue a su ritmo */
+    if (present_every > 1 && (plat_frames % (uint64_t)present_every)) { prof_present += tbr() - tp0; return; }
     gsw_get_frame(frame_rgb);
     dst = fbuf[cur];
     if (dst_y0 && first) { /* las barras ya estan a 0 por el memset inicial */ }
@@ -164,6 +173,7 @@ void sdl_present(void)
     rsxFlushBuffer(ctx);
     gcmSetWaitFlip(ctx);
     cur = (cur + 1) % NBUF;
+    prof_present += tbr() - tp0;
     if (!nflip) t_first = sysGetSystemTime();
     nflip++;
     if ((nflip % 120) == 0) {

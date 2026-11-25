@@ -801,7 +801,21 @@ static void gif_qword(gifctx_t *c, const u32 *w)
     }
 }
 
+static void gsw_gif_words_impl(int path, const uint32_t *w, int nwords);
+extern uint64_t prof_gs;
 void gsw_gif_words(int path, const uint32_t *w, int nwords)
+{
+#ifdef __PPU__
+    uint64_t t0, t1;
+    __asm__ volatile ("mftb %0" : "=r"(t0));
+    gsw_gif_words_impl(path, w, nwords);
+    __asm__ volatile ("mftb %0" : "=r"(t1));
+    prof_gs += t1 - t0;
+#else
+    gsw_gif_words_impl(path, w, nwords);
+#endif
+}
+static void gsw_gif_words_impl(int path, const uint32_t *w, int nwords)
 {
     gifctx_t *c = path == 1 ? &gif_p1 : path == 2 ? &gif_p2 : &gif_p3;
     cur_path = path;

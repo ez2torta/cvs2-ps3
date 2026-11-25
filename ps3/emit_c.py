@@ -59,9 +59,21 @@ def main():
     ap.add_argument('--hle', default=None)
     a = ap.parse_args()
 
-    elf = a.elf or os.path.join(ROOT, 'build', 'psp_work', 'build', 'SLUS_pp.elf')
-    if not os.path.exists(elf):
-        elf = os.path.join(ROOT, 'upstream', 'fs', 'SLUS_202.46')
+    # Imagen del guest: el ejecutable original con SOLO tilepatch de upstream
+    # (los bucles de copia de tiles pasan a la llamada sceDmaDebug, que
+    # plat/flnative.c implementa).  SLUS_pp.elf (wording + padpatch) no sirve:
+    # cambia la tabla de teclas y los textos para PSP.
+    elf = a.elf
+    if not elf:
+        orig = os.path.join(ROOT, 'upstream', 'fs', 'SLUS_202.46')
+        tp = os.path.join(ROOT, 'build', 'SLUS_tp.elf')
+        tool = os.path.join(ROOT, 'upstream', 'tools', 'tilepatch.py')
+        if os.path.exists(tool) and os.path.exists(orig):
+            import subprocess
+            subprocess.check_call([sys.executable, tool, orig, tp], stdout=subprocess.DEVNULL)
+            elf = tp
+        else:
+            elf = orig
     hle_list = a.hle or os.path.join(ROOT, 'upstream', 'src', 'hle_list.txt')
     e = Elf(elf)
     r = RecompAllegrex(e, load_hle(hle_list))

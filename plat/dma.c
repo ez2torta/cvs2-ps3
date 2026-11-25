@@ -28,6 +28,17 @@ int  vu1_unpack_words(int cmd, int num);
 /* 1 = los paquetes alimentan a VU1 y al GS por software; 0 = solo se cuentan */
 int dma_gs_on;
 
+/* perfilador: ticks del timebase (solo PPU) acumulados por categoria */
+uint64_t prof_vu1, prof_gs, prof_present;
+static inline uint64_t prof_tb(void)
+{
+#ifdef __PPU__
+    uint64_t t; __asm__ volatile ("mftb %0" : "=r"(t)); return t;
+#else
+    return 0;
+#endif
+}
+
 #define SCRATCH_BASE 0x70000000u
 #define SCRATCH_SIZE 0x00004000u
 
@@ -158,7 +169,9 @@ static void vif_word(uint32_t w)
     case 0x17: dma_stat.vif_mscal++;
         if (dma_gs_on) {
             extern uint64_t plat_frames; static int ml; if (getenv("CVS2_VIFLOG") && plat_frames >= 900 && ml++ < 40) fprintf(stderr, "VIF MSCAL cmd=%02x imm=%04x\n", vif.cmd, vif.imm);
-            vu1_mscal(vif.cmd == 0x17 ? -1 : vif.imm);
+            { uint64_t t0 = prof_tb(), g0 = prof_gs;
+              vu1_mscal(vif.cmd == 0x17 ? -1 : vif.imm);
+              prof_vu1 += prof_tb() - t0 - (prof_gs - g0); }   /* sin el GS que dispara XGKICK */
         }
         break;
     default: break;
