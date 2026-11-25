@@ -249,6 +249,13 @@ static struct {
 } g;
 
 static u32 clut[256];                    /* RGBA8888 (alpha en escala GS 0..128..255) */
+#ifdef CVS2_GS_RSX
+#include "gs_rsx.h"
+static u32 clut_gen = 1, wr_gen = 1, page_gen[1024];
+static inline void clut_set(int e, u32 v) { if (clut[e] != v) { clut[e] = v; clut_gen++; } }
+#else
+static inline void clut_set(int e, u32 v) { clut[e] = v; }
+#endif
 
 /* vertice en cola */
 typedef struct { float x, y; u32 z; float r, g, b, a, s, t, q, u, v; } vtx_t;
@@ -293,12 +300,50 @@ static void clut_load(u64 tex0)
         if (cpsm == CT32 || cpsm == CT24) {
             u32 v = px_get(CT32, cbp, 1, x, y);
             if (cpsm == CT24) { v &= 0xffffffu; u32 a = (u32)bits(g.texa, 0, 8); if ((g.texa >> 15 & 1) && v == 0) a = 0; v |= a << 24; }
-            clut[e] = v;
+            clut_set(e, v);
         } else {
-            clut[e] = conv16(px_get(cpsm == CT16S ? CT16S : CT16, cbp, 1, x, y), 0);
+            clut_set(e, conv16(px_get(cpsm == CT16S ? CT16S : CT16, cbp, 1, x, y), 0));
         }
     }
 }
+
+#ifdef CVS2_GS_RSX
+/* paginas de VRAM (8 KB) que cubre un rectangulo: se marcan al subir/copiar y se consultan al cachear texturas */
+static void pages_span(u32 bp, u32 bw, int psm, int y, int h, u32 *p0, u32 *p1)
+{
+    int pw = 64, ph = 32;
+    u32 ppr, rows, first, last;
+    switch (psm) {
+    case CT16: case CT16S: case Z16: case Z16S: pw = 64; ph = 64; break;
+    case T8: pw = 128; ph = 64; break;
+    case T4: pw = 128; ph = 128; break;
+    default: break;
+    }
+    ppr = ((bw ? bw : 1) * 64u + (u32)pw - 1) / (u32)pw;
+    rows = ((u32)(y + h) + (u32)ph - 1) / (u32)ph;
+    first = bp / 32; last = first + ppr * rows + 1;
+    if (first > 1023) first = 1023;
+    if (last > 1024) last = 1024;
+    *p0 = first; *p1 = last;
+}
+static void mark_pages(u32 bp, u32 bw, int psm, int y, int h)
+{
+    u32 a, b, i;
+    pages_span(bp, bw, psm, y, h, &a, &b);
+    wr_gen++;
+    for (i = a; i < b; i++) page_gen[i] = wr_gen;
+}
+static u32 span_gen(u32 bp, u32 bw, int psm, int h)
+{
+    u32 a, b, i, m = 0;
+    pages_span(bp, bw, psm, 0, h, &a, &b);
+    for (i = a; i < b; i++) if (page_gen[i] > m) m = page_gen[i];
+    return m;
+}
+#define MARK_PAGES(bp, bw, psm, y, h) mark_pages(bp, bw, psm, y, h)
+#else
+#define MARK_PAGES(bp, bw, psm, y, h) ((void)0)
+#endif
 
 /* ---- transferencias ---- */
 static struct {
@@ -320,6 +365,7 @@ static void tr_start(void)
     if (!tr.rrw) tr.rrw = 4096;
     if (!tr.rrh) tr.rrh = 4096;
     tr.remaining = tr.rrw * tr.rrh;
+    MARK_PAGES(tr.dbp, tr.dbw, tr.dpsm, tr.y, tr.rrh);
     tr.acc = 0; tr.accn = 0;
     tr.active = 1;
     gsw_st.uploads++;
@@ -368,6 +414,7 @@ static void trx_local_copy(void)
     int dsax = (int)bits(g.trxpos, 32, 11), dsay = (int)bits(g.trxpos, 48, 11);
     int w = (int)bits(g.trxreg, 0, 12), h = (int)bits(g.trxreg, 32, 12);
     gsw_st.copies++;
+    MARK_PAGES(dbp, dbw, dpsm, dsay, h);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
             px_put(dpsm, dbp, dbw, dsax + x, dsay + y, px_get(spsm, sbp, sbw, ssax + x, ssay + y), 0xffffffffu);
@@ -815,6 +862,69 @@ static void draw_line(const vtx_t *a, const vtx_t *b)
     gsw_st.lines++;
 }
 
+#ifdef CVS2_GS_RSX
+int gsw_tex_decode(const gsr_state_t *st, uint32_t *dst)
+{
+    drawctx_t saved = dc;
+    int x, y;
+    dc.tpsm = st->tpsm; dc.tbp = st->tbp; dc.tbw = st->tbw; dc.tw = st->tw; dc.th = st->th; dc.wms = 1; dc.wmt = 1;
+    dc.texa_ck = (int)(g.texa >> 15 & 1); dc.texa_a0 = (int)bits(g.texa, 0, 8);
+    for (y = 0; y < st->th; y++)
+        for (x = 0; x < st->tw; x++) {
+            rgba_t t = tex_texel(x, y);
+            dst[y * st->tw + x] = ((uint32_t)(t.a & 255) << 24) | ((uint32_t)(t.r & 255) << 16) | ((uint32_t)(t.g & 255) << 8) | (uint32_t)(t.b & 255);
+        }
+    dc = saved;
+    return 0;
+}
+
+static void rsx_emit(int type)
+{
+    gsr_state_t st;
+    gsr_vtx_t v[3];
+    int nv = type == 6 ? 2 : 3, i;
+    if (type < 3 || type > 6) return;
+    memset(&st, 0, sizeof st);
+    st.tme = dc.tme; st.abe = dc.abe; st.fbp = dc.fbp; st.fbw = dc.fbw; st.fpsm = dc.fpsm; st.fbmsk = dc.fbmsk;
+    st.zte = dc.zte; st.ztst = dc.ztst; st.zmsk = (int)dc.zmsk; st.zpsm = (int)dc.zpsm; st.zbp = dc.zbp;
+    st.ate = dc.ate; st.atst = dc.atst; st.aref = dc.aref; st.afail = dc.afail;
+    st.scx0 = dc.scx0; st.scx1 = dc.scx1; st.scy0 = dc.scy0; st.scy1 = dc.scy1;
+    if (dc.abe) { st.bA = dc.bA; st.bB = dc.bB; st.bC = dc.bC; st.bD = dc.bD; st.bfix = dc.bfix; }
+    if (dc.tme) {
+        static struct { u32 tbp, tbw; int psm, tw, th; u32 gen, wg; } tgc;
+        st.tfx = dc.tfx; st.tcc = dc.tcc; st.bilinear = dc.bilinear && gsw_texfilter;
+        st.tbp = dc.tbp; st.tbw = dc.tbw; st.tpsm = dc.tpsm; st.tw = dc.tw; st.th = dc.th; st.wms = dc.wms; st.wmt = dc.wmt;
+        if (!(tgc.wg == wr_gen && tgc.tbp == dc.tbp && tgc.tbw == dc.tbw && tgc.psm == dc.tpsm && tgc.tw == dc.tw && tgc.th == dc.th)) {
+            tgc.tbp = dc.tbp; tgc.tbw = dc.tbw; tgc.psm = dc.tpsm; tgc.tw = dc.tw; tgc.th = dc.th; tgc.wg = wr_gen;
+            tgc.gen = span_gen(dc.tbp, dc.tbw, dc.tpsm, dc.th);
+        }
+        st.texgen = tgc.gen;
+        st.clutgen = (dc.tpsm == T8 || dc.tpsm == T4 || dc.tpsm == T8H || dc.tpsm == T4HL || dc.tpsm == T4HH) ? clut_gen : 0;
+    }
+    for (i = 0; i < nv; i++) {
+        float u, w;
+        vtx_uv(&vq[i], &u, &w);
+        v[i].x = vq[i].x; v[i].y = vq[i].y; v[i].z = (float)vq[i].z;
+        v[i].r = vq[i].r; v[i].g = vq[i].g; v[i].b = vq[i].b; v[i].a = vq[i].a;
+        v[i].u = u; v[i].v = w;
+    }
+    if (!dc.iip && nv == 3) for (i = 0; i < 2; i++) { v[i].r = v[2].r; v[i].g = v[2].g; v[i].b = v[2].b; v[i].a = v[2].a; }
+    {   /* area aproximada (para el criterio del snapshot) */
+        float x0 = v[0].x, x1 = v[nv - 1].x, y0 = v[0].y, y1 = v[nv - 1].y;
+        if (nv == 3) { float xs[3] = { v[0].x, v[1].x, v[2].x }, ys[3] = { v[0].y, v[1].y, v[2].y }; x0 = xs[0] < xs[1] ? (xs[0] < xs[2] ? xs[0] : xs[2]) : (xs[1] < xs[2] ? xs[1] : xs[2]);
+            x1 = xs[0] > xs[1] ? (xs[0] > xs[2] ? xs[0] : xs[2]) : (xs[1] > xs[2] ? xs[1] : xs[2]);
+            y0 = ys[0] < ys[1] ? (ys[0] < ys[2] ? ys[0] : ys[2]) : (ys[1] < ys[2] ? ys[1] : ys[2]);
+            y1 = ys[0] > ys[1] ? (ys[0] > ys[2] ? ys[0] : ys[2]) : (ys[1] > ys[2] ? ys[1] : ys[2]); }
+        { float aw = fabsf(x1 - x0), ah = fabsf(y1 - y0); if (aw > 640) aw = 640; if (ah > 448) ah = 448; gsw_st.pixels += (u32)(aw * ah * (nv == 3 ? 0.5f : 1.0f)); }
+    }
+    if (type == 6 && !dc.tme && !dc.abe && dc.fbmsk == 0 && lastfb.valid && vq[0].x <= 0 && vq[1].x >= 639 && vq[0].y <= 0 &&
+        vq[1].y >= (float)(lastfb.hires ? 447 : 223) && !(dc.ate && dc.atst == 7 && dc.afail == 2) && gsw_st.pixels - snap_px_mark > 20000) {
+        gsr_snapshot(); snap_px_mark = gsw_st.pixels;
+    }
+    gsr_prim(&st, nv, v);
+}
+#endif
+
 /* ------------------------------------------------------------ vertices -- */
 int gsw_skip_until;   /* CVS2_GS_SKIP_UNTIL=N: no rasteriza antes del frame N (avance rapido) */
 static void emit_prim(void)
@@ -824,6 +934,9 @@ static void emit_prim(void)
     ptype[type]++;
     if (!gsw_raster) return;
     setup_ctx();
+#ifdef CVS2_GS_RSX
+    if (gsr_on) { rsx_emit(type); gsw_st.prims++; return; }
+#endif
     { static int dbg; if (dbg < 40 && type == 6 && dc.tme) { dbg++;
       plat_log("gs: sprite (%.1f,%.1f)-(%.1f,%.1f) z=%u scis=%d,%d,%d,%d fbp=%d fbw=%d psm=%d tme=%d prim=%llx tex0=%llx uv=%.1f,%.1f-%.1f,%.1f fst=%d\n",
         vq[0].x, vq[0].y, vq[1].x, vq[1].y, vq[1].z, dc.scx0, dc.scx1, dc.scy0, dc.scy1, dc.fbp, dc.fbw, dc.fpsm, dc.tme,
@@ -1296,7 +1409,11 @@ void gsw_frame(void)
     if (sdl_present) sdl_present();
     snap_valid = 0; snap_px_mark = gsw_st.pixels;
     { PROF_BEGIN();
-    if (gsw_autoclear && lastfb.valid)
+    if (gsw_autoclear && lastfb.valid
+#ifdef CVS2_GS_RSX
+        && !gsr_on
+#endif
+        )
         fill_rect((int)lastfb.psm, lastfb.fbp * 32u, lastfb.fbw, 0, 640, 0, lastfb.hires ? 448 : 224, 0, 0xffffffffu);
     PROF_END(5); }
     { extern struct { int runs, instr, xgkick, badop, bail; } vu1_st; if ((plat_frames % 60) == 0) plat_log("vu1: runs=%d instr=%d xgkick=%d badop=%d bail=%d\n", vu1_st.runs, vu1_st.instr, vu1_st.xgkick, vu1_st.badop, vu1_st.bail); }

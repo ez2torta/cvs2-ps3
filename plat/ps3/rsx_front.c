@@ -23,6 +23,9 @@
 #include <sys/systime.h>
 
 #include "gs_soft.h"
+#ifdef CVS2_GS_RSX
+#include "gs_rsx.h"
+#endif
 #include "plat.h"
 
 #define CB_SIZE   0x100000
@@ -107,6 +110,9 @@ static void init(void)
         memset(fbuf[i], 0, dpitch * dh);
     }
     gcmResetFlipStatus();
+#ifdef CVS2_GS_RSX
+    if (gsr_init(ctx, dw, dh, dpitch) == 0) { present_every = 1; gsr_set_display(foff[0]); }
+#endif
 
     /* rectangulo destino: altura completa, ancho segun proporcion 640:448 */
     dst_h = dh;
@@ -160,6 +166,31 @@ void sdl_present(void)
     sysUtilCheckCallback();
     if (quit_req) { extern void plat_stop(void); plat_stop(); }
     if (dead) return;
+#ifdef CVS2_GS_RSX
+    if (gsr_on) {
+        gsr_present(foff[cur]);
+        if (!first) wait_rsx();
+        first = 0;
+        gcmSetFlip(ctx, cur);
+        rsxFlushBuffer(ctx);
+        gcmSetWaitFlip(ctx);
+        cur = (cur + 1) % NBUF;
+        gsr_set_display(foff[cur]);
+        gsr_frame_end();
+        prof_present += tbr() - tp0;
+        if (!nflip) t_first = sysGetSystemTime();
+        nflip++;
+        if ((nflip % 120) == 0) {
+            char b[200];
+            uint64_t us = sysGetSystemTime() - t_first;
+            snprintf(b, sizeof b, "rsx: %llu presentados, %.2f fps medios", (unsigned long long)nflip, us ? (double)nflip * 1e6 / (double)us : 0.0);
+            plat_status(b);
+            gsr_stats(b, sizeof b);
+            plat_status(b);
+        }
+        return;
+    }
+#endif
     /* presentar solo 1 de cada PRESENT_EVERY frames: la conversion y el escalado
        cuestan lo suyo en la PPU; la logica sigue a su ritmo */
     if (present_every > 1 && (plat_frames % (uint64_t)present_every)) { prof_present += tbr() - tp0; return; }

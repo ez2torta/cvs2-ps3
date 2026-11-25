@@ -1,6 +1,7 @@
 # Benchmark PS3 de la compuerta 1.8. Compilar dentro de ps3dev-latest:
 #   scripts/dk make -C ps3/bench_ps3 -j4
 #   scripts/dk make -C ps3/bench_ps3 self
+.DEFAULT_GOAL := all
 ROOT := ../..
 PS3DEV ?= /usr/local/ps3dev
 CC := $(PS3DEV)/ppu/bin/ppu-gcc
@@ -29,14 +30,14 @@ CFLAGS := $(EXTRA_CFLAGS) -O2 -mcpu=cell -mhard-float -mno-altivec -fno-strict-a
           -Wno-unused-but-set-variable -Wno-missing-field-initializers \
           -I$(ROOT) -I$(ROOT)/build/emit_c/include -I$(PS3DEV)/ppu/include -I$(PS3DEV)/portlibs/ppu/include -I$(ROOT)/include \
           -I$(ROOT)/plat/ps3 -I$(ROOT)/ps3/bench_ps3 -I$(ROOT)/ps3/vu1bench -I$(ROOT)/build/vu1bench \
-          $(if $(filter 1,$(GAME)),-DCVS2_GS_ON -DCVS2_GAME,) -DCVS2_HW_PAGE -DGUEST_RAM=0x08000000u -DHW_SIZE=0x200000u
+          $(if $(filter 1,$(GAME)),-DCVS2_GS_ON -DCVS2_GAME -DCVS2_GS_RSX -I$(OUT)/shaders,) -DCVS2_HW_PAGE -DGUEST_RAM=0x08000000u -DHW_SIZE=0x200000u
 LDFLAGS := -Wl,--no-multi-toc -L$(PS3DEV)/ppu/lib
 LIBS := $(if $(filter 1,$(GAME)),-lrsx -lgcm_sys -lio ,)-lsysmodule -lsysutil -lrt -lm
 
 GEN := $(ROOT)/build/emit_c/src
 SRC := $(wildcard $(GEN)/fn_*.c) $(GEN)/dispatch.c $(GEN)/hle.c $(GEN)/runtime.c \
        $(ROOT)/plat/ps3/plat.c $(ROOT)/plat/dma.c $(ROOT)/plat/adxf.c $(ROOT)/plat/pad.c $(ROOT)/plat/cd.c $(ROOT)/plat/flnative.c $(ROOT)/plat/gs_soft.c $(ROOT)/plat/gs_hle.c \
-       $(if $(filter 1,$(GAME)),$(ROOT)/ps3/bench_ps3/game_main.c $(ROOT)/plat/ps3/rsx_front.c,$(ROOT)/ps3/bench_ps3/main.c) \
+       $(if $(filter 1,$(GAME)),$(ROOT)/ps3/bench_ps3/game_main.c $(ROOT)/plat/ps3/rsx_front.c $(ROOT)/plat/ps3/gs_rsx.c,$(ROOT)/ps3/bench_ps3/main.c) \
        $(ROOT)/build/vu1bench/vu1.c $(ROOT)/build/vu1bench/stubs.c $(ROOT)/ps3/vu1bench/run.c
 # El codigo generado del guest no depende de GAME: se reutilizan los .o del
 # bench (build/ps3_bench/obj) para no recompilar 200 ficheros.
@@ -46,6 +47,22 @@ OBJ := $(patsubst $(ROOT)/%.c,$(ROOT)/build/ps3_bench/obj/%.o,$(GENSRC)) \
        $(patsubst $(ROOT)/%.c,$(OUT)/obj/%.o,$(OTHSRC)) \
        $(ROOT)/build/ps3_bench/guest.o
 ELF := $(OUT)/$(if $(filter 1,$(GAME)),game.elf,bench.elf)
+
+# shaders del backend RSX (ensamblador NV40 -> cgcomp -> cabecera C)
+ifeq ($(GAME),1)
+SHDDIR := $(ROOT)/plat/ps3/shaders
+SHD := $(OUT)/shaders
+SHDH := $(SHD)/gs_vp.h $(patsubst %,$(SHD)/fp_%.h,flat mod_tcc mod_notcc dec_tcc dec_notcc)
+$(SHD)/%.vpo: $(SHDDIR)/%.asm
+	@mkdir -p $(SHD); $(PS3DEV)/bin/cgcomp -a -v $< $@
+$(SHD)/%.fpo: $(SHDDIR)/%.asm
+	@mkdir -p $(SHD); $(PS3DEV)/bin/cgcomp -a -f $< $@
+$(SHD)/gs_vp.h: $(SHD)/gs_vp.vpo
+	python3 $(ROOT)/ps3/rsxtest/bin2h.py $< gs_vp_vpo > $@
+$(SHD)/fp_%.h: $(SHD)/fp_%.fpo
+	python3 $(ROOT)/ps3/rsxtest/bin2h.py $< fp_$*_fpo > $@
+$(OUT)/obj/plat/ps3/gs_rsx.o: $(SHDH)
+endif
 
 .PHONY: all self pkg probe clean
 all: $(ELF)

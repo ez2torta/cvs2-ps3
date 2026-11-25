@@ -1,4 +1,4 @@
-# Rasterizador en SPU (plan)
+# Plan del rasterizador en SPU (SUPERADO por el plan RSX: ver docs/data/rsx_plan.md)
 
 ## Por que SPU y no RSX
 - El rasterizador por software de la PPU (`plat/gs_soft.c`) es el cuello de botella en PS3
