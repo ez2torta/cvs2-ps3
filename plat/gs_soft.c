@@ -333,12 +333,35 @@ static void mark_pages(u32 bp, u32 bw, int psm, int y, int h)
     wr_gen++;
     for (i = a; i < b; i++) page_gen[i] = wr_gen;
 }
-static u32 span_gen(u32 bp, u32 bw, int psm, int h)
+/* generacion maxima de las paginas que ocupa la textura: huella ajustada (por bloques de 256 B) */
+static u32 span_gen(u32 bp, u32 bw, int psm, int tw, int th)
 {
-    u32 a, b, i, m = 0;
-    pages_span(bp, bw, psm, 0, h, &a, &b);
+    int bpp = 32;
+    u32 width = (u32)tw, blocks, a, b, i, m = 0;
+    switch (psm) {
+    case CT16: case CT16S: case Z16: case Z16S: bpp = 16; break;
+    case T8: bpp = 8; break;
+    case T4: bpp = 4; break;
+    default: break;
+    }
+    if (bw * 64u > width) width = bw * 64u;
+    blocks = (width * (u32)th * (u32)bpp + 2047u) / 2048u; if (blocks < 1) blocks = 1;
+    a = bp / 32; b = (bp + blocks - 1) / 32 + 1;
+    if (a > 1023) a = 1023;
+    if (b > 1024) b = 1024;
     for (i = a; i < b; i++) if (page_gen[i] > m) m = page_gen[i];
     return m;
+}
+/* huella del contenido de la paleta que usa la textura (16 o 256 entradas), cacheada por generacion de carga */
+static u32 clut_hash_for(int psm, u64 tex0)
+{
+    static struct { u32 gen, csa, n, h; } c;
+    u32 n = (psm == T4 || psm == T4HL || psm == T4HH) ? 16u : 256u, csa = n == 16 ? (u32)bits(tex0, 56, 5) : 0u, i, h = 2166136261u;
+    if (c.gen == clut_gen && c.csa == csa && c.n == n && c.h) return c.h;
+    for (i = 0; i < n && csa * 16u + i < 256u; i++) { h ^= clut[csa * 16u + i]; h *= 16777619u; }
+    if (!h) h = 1;
+    c.gen = clut_gen; c.csa = csa; c.n = n; c.h = h;
+    return h;
 }
 #define MARK_PAGES(bp, bw, psm, y, h) mark_pages(bp, bw, psm, y, h)
 #else
@@ -896,10 +919,10 @@ static void rsx_emit(int type)
         st.tbp = dc.tbp; st.tbw = dc.tbw; st.tpsm = dc.tpsm; st.tw = dc.tw; st.th = dc.th; st.wms = dc.wms; st.wmt = dc.wmt;
         if (!(tgc.wg == wr_gen && tgc.tbp == dc.tbp && tgc.tbw == dc.tbw && tgc.psm == dc.tpsm && tgc.tw == dc.tw && tgc.th == dc.th)) {
             tgc.tbp = dc.tbp; tgc.tbw = dc.tbw; tgc.psm = dc.tpsm; tgc.tw = dc.tw; tgc.th = dc.th; tgc.wg = wr_gen;
-            tgc.gen = span_gen(dc.tbp, dc.tbw, dc.tpsm, dc.th);
+            tgc.gen = span_gen(dc.tbp, dc.tbw, dc.tpsm, dc.tw, dc.th);
         }
         st.texgen = tgc.gen;
-        st.clutgen = (dc.tpsm == T8 || dc.tpsm == T4 || dc.tpsm == T8H || dc.tpsm == T4HL || dc.tpsm == T4HH) ? clut_gen : 0;
+        st.clutgen = (dc.tpsm == T8 || dc.tpsm == T4 || dc.tpsm == T8H || dc.tpsm == T4HL || dc.tpsm == T4HH) ? clut_hash_for(dc.tpsm, dc.tex0) : 0;
     }
     for (i = 0; i < nv; i++) {
         float u, w;
@@ -925,6 +948,45 @@ static void rsx_emit(int type)
 }
 #endif
 
+
+/* auditoria de estados (CVS2_AUDIT=1 en PC): una linea por combinacion nueva de estado de dibujo, con el frame en que aparece.
+ * Marca con (~) lo que el backend RSX solo aproxima y con (!) lo que no soporta. */
+static void audit_prim(int type)
+{
+    extern uint64_t plat_frames;
+    static struct { u64 key; u32 n; } seen[512]; static int nseen; static int on = -1;
+    u64 key; int i, approx = 0, bad = 0;
+    char fl[8] = "";
+    if (on < 0) { const char *e = getenv("CVS2_AUDIT"); on = e && *e && *e != '0'; }
+    if (!on) return;
+    key = (u64)type | (u64)dc.tme << 3 | (u64)dc.tfx << 4 | (u64)dc.tcc << 6 | (u64)dc.tpsm << 7 | (u64)dc.abe << 13 |
+          (u64)dc.bA << 14 | (u64)dc.bB << 16 | (u64)dc.bC << 18 | (u64)dc.bD << 20 | (u64)dc.ate << 22 | (u64)dc.atst << 23 |
+          (u64)dc.afail << 26 | (u64)dc.zte << 28 | (u64)dc.ztst << 29 | (u64)dc.zmsk << 31 | (u64)(dc.fbmsk != 0) << 32 |
+          (u64)dc.fpsm << 33 | (u64)dc.zpsm << 38 | (u64)dc.iip << 44 | (u64)dc.fst << 45 | (u64)dc.bilinear << 46 | (u64)dc.wms << 47 | (u64)dc.wmt << 49 | (u64)(dc.tw > 512) << 51;
+    for (i = 0; i < nseen; i++) if (seen[i].key == key) { seen[i].n++; return; }
+    if (nseen >= 512) return;
+    seen[nseen].key = key; seen[nseen].n = 1; nseen++;
+    if (type < 3 || type > 6) bad = 1;
+    if (dc.tme && dc.tfx >= 2) approx = 1;
+    if (dc.fpsm != CT32 && dc.fpsm != CT24) approx = 1;
+    if (dc.abe) {
+        int A = dc.bA, B = dc.bB, D = dc.bD, ok =
+            (A == 0 && B == 1 && D == 1) || (A == 0 && B == 2 && D == 1) || (A == 0 && B == 2 && D == 2) ||
+            (A == 1 && B == 0 && D == 0) || (A == 2 && B == 0 && D == 1) || (A == 2 && B == 1 && D == 1);
+        if (!ok) approx = 1;
+        if (dc.bC == 1) approx = 1;
+    }
+    if (dc.ate && dc.atst > 1 && dc.tme && dc.afail != 0) approx = 1;
+    if (dc.zte && dc.zpsm == Z16) approx = 1;
+    if (dc.tme && dc.tw > 512 && dc.th > 512) bad = 1;
+    if (dc.tme && !dc.fst) approx = 1;                 /* coordenadas ST (posible perspectiva) */
+    if (dc.tme && (dc.wms == 0 || dc.wmt == 0)) approx = 1;   /* repeat en textura lineal */
+    if (bad) strcpy(fl, "(!)"); else if (approx) strcpy(fl, "(~)");
+    plat_log("audit: f=%llu%s %s tme=%d tfx=%d tcc=%d psm=%02x tw=%d th=%d abe=%d A%dB%dC%dD%d fix=%d ate=%d atst=%d afail=%d zte=%d ztst=%d zmsk=%d fbmsk=%x fpsm=%d zpsm=%02x iip=%d fst=%d bil=%d wm=%d,%d\n",
+             (unsigned long long)plat_frames, fl, type == 6 ? "spr" : type >= 3 ? "tri" : "lin/pt", dc.tme, dc.tfx, dc.tcc, dc.tpsm, dc.tw, dc.th,
+             dc.abe, dc.bA, dc.bB, dc.bC, dc.bD, dc.bfix, dc.ate, dc.atst, dc.afail, dc.zte, dc.ztst, dc.zmsk, dc.fbmsk, dc.fpsm, dc.zpsm, dc.iip, dc.fst, dc.bilinear, dc.wms, dc.wmt);
+}
+
 /* ------------------------------------------------------------ vertices -- */
 int gsw_skip_until;   /* CVS2_GS_SKIP_UNTIL=N: no rasteriza antes del frame N (avance rapido) */
 static void emit_prim(void)
@@ -934,6 +996,7 @@ static void emit_prim(void)
     ptype[type]++;
     if (!gsw_raster) return;
     setup_ctx();
+    audit_prim(type);
 #ifdef CVS2_GS_RSX
     if (gsr_on) { rsx_emit(type); gsw_st.prims++; return; }
 #endif

@@ -97,6 +97,21 @@ static adxf_t *of_handle(uint32_t v)
     return (i >= 0 && i < MAXFH && fh[i].used) ? &fh[i] : 0;
 }
 
+/* handle propio sobre la particion AFS para el stream de musica (no comparte posicion con las lecturas del juego) */
+int adxf_stream_file(int ptid, int flid, plat_file **f, uint32_t *base, uint32_t *size)
+{
+    part_t *pt = &parts[ptid & (MAXPT - 1)];
+    char b[64], p[96];
+    if (!pt->tab || flid < 0 || (uint32_t)flid >= pt->count) return 0;
+    base_name(pt->name, b, sizeof b);
+    snprintf(p, sizeof p, "PS2/%s", b);
+    *f = plat_file_open(p, 0);
+    if (!*f) return 0;
+    *base = pt->tab[flid * 2];
+    *size = pt->tab[flid * 2 + 1];
+    return 1;
+}
+
 int adxf_hle(const char *name)
 {
     if (!strncmp(name, "ADXF_LoadPartitionNw", 20)) {

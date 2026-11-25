@@ -32,11 +32,11 @@ CFLAGS := $(EXTRA_CFLAGS) -O2 -mcpu=cell -mhard-float -mno-altivec -fno-strict-a
           -I$(ROOT)/plat/ps3 -I$(ROOT)/ps3/bench_ps3 -I$(ROOT)/ps3/vu1bench -I$(ROOT)/build/vu1bench \
           $(if $(filter 1,$(GAME)),-DCVS2_GS_ON -DCVS2_GAME -DCVS2_GS_RSX -I$(OUT)/shaders,) -DCVS2_HW_PAGE -DGUEST_RAM=0x08000000u -DHW_SIZE=0x200000u
 LDFLAGS := -Wl,--no-multi-toc -L$(PS3DEV)/ppu/lib
-LIBS := $(if $(filter 1,$(GAME)),-lrsx -lgcm_sys -lio ,)-lsysmodule -lsysutil -lrt -lm
+LIBS := $(if $(filter 1,$(GAME)),-lrsx -lgcm_sys -lio ,)-laudio -lsysmodule -lsysutil -lrt -lm
 
 GEN := $(ROOT)/build/emit_c/src
 SRC := $(wildcard $(GEN)/fn_*.c) $(GEN)/dispatch.c $(GEN)/hle.c $(GEN)/runtime.c \
-       $(ROOT)/plat/ps3/plat.c $(ROOT)/plat/dma.c $(ROOT)/plat/adxf.c $(ROOT)/plat/pad.c $(ROOT)/plat/cd.c $(ROOT)/plat/flnative.c $(ROOT)/plat/gs_soft.c $(ROOT)/plat/gs_hle.c \
+       $(ROOT)/plat/ps3/plat.c $(ROOT)/plat/dma.c $(ROOT)/plat/adxf.c $(ROOT)/plat/pad.c $(ROOT)/plat/cd.c $(ROOT)/plat/flnative.c $(ROOT)/plat/gs_soft.c $(ROOT)/plat/gs_hle.c $(ROOT)/plat/snd.c $(ROOT)/plat/snd_hle.c \
        $(if $(filter 1,$(GAME)),$(ROOT)/ps3/bench_ps3/game_main.c $(ROOT)/plat/ps3/rsx_front.c $(ROOT)/plat/ps3/gs_rsx.c,$(ROOT)/ps3/bench_ps3/main.c) \
        $(ROOT)/build/vu1bench/vu1.c $(ROOT)/build/vu1bench/stubs.c $(ROOT)/ps3/vu1bench/run.c
 # El codigo generado del guest no depende de GAME: se reutilizan los .o del

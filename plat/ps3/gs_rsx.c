@@ -42,7 +42,7 @@ typedef struct { float x, y, z, w, u, v, r, g, b, a; } rv_t;   /* 40 bytes */
 #define VBUF_VERTS (150000u)
 #define TEX_RING (64u << 20)
 #define NTEX 1024
-#define MAXTEX_PX (1024 * 1024)
+#define MAXTEX_PX (512 * 1024)
 
 static gcmContextData *ctx;
 static uint32_t dw, dh, dpitch;
@@ -69,7 +69,7 @@ static uint32_t vcount, bfirst;
 typedef struct { uint32_t tbp, tbw, tpsm, tw, th, texgen, clutgen, pos, wrap, used; } tex_t;
 static tex_t tcache[NTEX];
 static uint8_t *tring; static uint32_t troff, tpos, twrap, tring_size;
-static uint32_t *scratch;
+static uint32_t *scratch; static uint32_t scratch_px;
 
 /* lote actual */
 static gsr_state_t bst; static int bopen, bvar, bblend;
@@ -125,8 +125,12 @@ int gsr_init(void *gcm_ctx, uint32_t w, uint32_t h, uint32_t pitch)
     if (!zmem) say("gsr: FALLO z");
     ddepth = alloc_rsx(64, dpitch * dh, &ddoff);
     if (!ddepth) say("gsr: FALLO z de pantalla");
-    scratch = memalign(128, MAXTEX_PX * 4);
-    if (!scratch) say("gsr: FALLO scratch (memoria principal)");
+    {   /* buffer temporal de decodificacion (memoria principal, escasa): se baja de tamano si no cabe */
+        uint32_t px = MAXTEX_PX;
+        while (px >= 16384 && !(scratch = memalign(128, px * 4))) px >>= 1;
+        scratch_px = scratch ? px : 0;
+        { char b[96]; snprintf(b, sizeof b, "gsr: buffer temporal %u KB (%s)", px * 4 / 1024, scratch ? "ok" : "FALLO"); say(b); }
+    }
     if (!tring || !zmem || !ddepth || !scratch) { say("gsr: sin memoria (texturas/z)"); return -1; }
     memset(zmem, 0, SURF_PITCH * SURF_H);       /* z = 0 (la GS limpia a 0 con GEQUAL) */
     memset(ddepth, 0, dpitch * dh);
@@ -199,7 +203,7 @@ static tex_t *tex_lookup(const gsr_state_t *s)
         st_texhit++;
         return e;
     }
-    if (s->tw * s->th > MAXTEX_PX || s->tw < 1 || s->th < 1) { st_texdrop++; return 0; }
+    if ((uint32_t)(s->tw * s->th) > scratch_px || s->tw < 1 || s->th < 1) { st_texdrop++; return 0; }
     {
         uint64_t t0 = sysGetSystemTime();
         if (gsw_tex_decode(s, scratch)) { st_texdrop++; return 0; }

@@ -23,6 +23,7 @@
 #include <execinfo.h>
 #include "dma.h"
 #include "adxf.h"
+#include "snd.h"
 #include "pad.h"
 #include "cd.h"
 #include "adxf.h"
@@ -363,6 +364,7 @@ void plat_hle_call(const char *name, uint32_t addr)
     if (!strcmp(name, "kputchar")) { fputc((int)(r[4] & 0xff), stdout); return; }
     if (!strcmp(name, "VSync") || !strcmp(name, "VSync2")) { vcount++; return; }
 
+    if (snd_hle(name)) return;          /* musica ADX y efectos (Tamsoft) */
     if (adxf_hle(name)) return;
 
     if (!strcmp(name, "ADXT_Create")) { setret(0x00550000u); return; }

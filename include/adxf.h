@@ -10,4 +10,9 @@ int adxf_hle(const char *name);
    stubs: en PS3 sin datos el benchmark se comporta como antes. */
 int adxf_has_data(void);
 
+/* Abre un handle propio sobre la particion AFS ptid y devuelve la posicion (base) y tamano del fichero flid. */
+#include <stdint.h>
+#include "plat.h"
+int adxf_stream_file(int ptid, int flid, plat_file **f, uint32_t *base, uint32_t *size);
+
 #endif

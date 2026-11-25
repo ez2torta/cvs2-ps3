@@ -29,7 +29,7 @@
 #include "plat.h"
 
 #define CB_SIZE   0x100000
-#define HOST_SIZE (32 * 1024 * 1024)
+#define HOST_SIZE (16 * 1024 * 1024)
 #define NBUF 2
 
 static gcmContextData *ctx;
@@ -55,8 +55,22 @@ static void sysutil_cb(u64 status, u64 param, void *usrdata)
 
 static void wait_rsx(void)
 {
-    /* espera a que el flip anterior se haya completado */
-    while (gcmGetFlipStatus() != 0) usleep(200);
+    /* espera a que el flip anterior se haya completado; si la GPU no responde en 3 s lo registra y sigue */
+    uint32_t n = 0;
+    while (gcmGetFlipStatus() != 0) {
+        usleep(200);
+        if (++n == 15000) {
+            static int rep;
+            if (rep++ < 3) {
+                char b[160];
+                gcmControlRegister *c = gcmGetControlRegister();
+                snprintf(b, sizeof b, "rsx: FLIP COLGADO 3 s: get=%08x put=%08x ref=%08x frame=%llu", c->get, c->put, c->ref,
+                         (unsigned long long)nflip);
+                plat_status(b);
+            }
+            break;
+        }
+    }
     gcmResetFlipStatus();
 }
 
@@ -220,11 +234,15 @@ uint32_t sdl_pad_keys(int port)
 {
     padData d;
     uint32_t m = 0;
+    static uint32_t last[2];
     if (port > 1) return 0;
     if (!inited) return 0;
     if (ioPadGetInfo(&pinfo) != 0) return 0;
-    if (!pinfo.status[port]) return 0;
-    if (ioPadGetData((u32)port, &d) != 0 || d.len == 0) return 0;
+    if (!pinfo.status[port]) { last[port] = 0; return 0; }
+    if (ioPadGetData((u32)port, &d) != 0) return last[port];
+    /* len == 0: sin datos nuevos desde la ultima lectura (el juego lee varias veces por frame):
+     * se mantiene el estado anterior en vez de soltar los botones */
+    if (d.len == 0) return last[port];
     if (d.BTN_LEFT)     m |= 0x0080;
     if (d.BTN_RIGHT)    m |= 0x0020;
     if (d.BTN_UP)       m |= 0x0010;
@@ -241,5 +259,6 @@ uint32_t sdl_pad_keys(int port)
     if (d.BTN_R2)       m |= 0x0200;
     if (d.BTN_L3)       m |= 0x0002;
     if (d.BTN_R3)       m |= 0x0004;
+    last[port] = m;
     return m;
 }

@@ -22,6 +22,7 @@
 #include "plat.h"
 #include "pad.h"
 #include "adxf.h"
+#include "snd.h"
 #include "cd.h"
 #include "dma.h"
 
@@ -199,7 +200,8 @@ int plat_file_read(plat_file *f, void *buf, int n)
 {
     u64 got = 0;
     if (!f || n < 0) return -1;
-    if (sysLv2FsRead(f->fd, buf, (u64)n, &got) != 0) return -1;
+    { s32 rc = sysLv2FsRead(f->fd, buf, (u64)n, &got);
+      if (rc != 0) { static int d; if (d++ < 6) plat_log("file_read: rc=0x%x fd=%d n=%d\n", (unsigned)rc, (int)f->fd, n); return -1; } }
     return (int)got;
 }
 int plat_file_write(plat_file *f, const void *buf, int n)
@@ -213,7 +215,8 @@ long plat_file_seek(plat_file *f, long off, int whence)
 {
     u64 pos = 0;
     if (!f) return -1;
-    if (sysLv2FsLSeek64(f->fd, (u64)(s64)off, whence, &pos) != 0) return -1;
+    { s32 rc = sysLv2FsLSeek64(f->fd, (u64)(s64)off, whence, &pos);
+      if (rc != 0) { static int d; if (d++ < 6) plat_log("file_seek: rc=0x%x fd=%d off=%ld wh=%d\n", (unsigned)rc, (int)f->fd, off, whence); return -1; } }
     return (long)pos;
 }
 long plat_file_size(plat_file *f) { return f ? f->size : -1; }
@@ -306,6 +309,7 @@ void plat_hle_call(const char *name, uint32_t addr)
      * mantiene el comportamiento de stub de v13/v14.  OJO: la condicion es
      * "hay ficheros en disco", no "hay particiones cargadas" (al principio no
      * hay ninguna, y con adxf_has_data() nunca se llegaria a cargarlas). */
+    if (snd_hle(name)) return;          /* musica ADX y efectos (Tamsoft) */
     { static int have_data = -1;
       if (have_data < 0) have_data = plat_data_present();
       if (have_data) {
@@ -574,6 +578,8 @@ void plat_frame(void)
             snprintf(b, sizeof b, "perf2 snap=%.1f spr_liso=%.1f spr_tex=%.1f tris=%.1f getframe=%.1f autoclear=%.1f (ms/frame)",
                      (double)(prof_cat[0] - cat_prev[0]) * k, (double)(prof_cat[1] - cat_prev[1]) * k, (double)(prof_cat[2] - cat_prev[2]) * k,
                      (double)(prof_cat[3] - cat_prev[3]) * k, (double)(prof_cat[4] - cat_prev[4]) * k, (double)(prof_cat[5] - cat_prev[5]) * k);
+            plat_status(b);
+            snd_stats(b, sizeof b);
             plat_status(b);
         }
         for (int q = 0; q < 8; q++) cat_prev[q] = prof_cat[q];
