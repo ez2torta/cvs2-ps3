@@ -484,7 +484,7 @@ void plat_stop(void)
             (unsigned long long)plat_frames, (unsigned long long)guest_calls, plat_last_fn, plat_last_pc,
             (uint32_t)r[31], (unsigned long long)r[29]);
     fflush(stderr);
-    _exit(0);
+    { if (getenv("CVS2_EXIT_CLEAN")) exit(0); _exit(0); };
 }
 
 void plat_deep(uint32_t addr, int depth)

@@ -154,6 +154,7 @@ static void px_put(int psm, u32 bp, u32 bw, int x, int y, u32 v, u32 wmask)
         if (psm == T8H) { v <<= 24; wmask = 0xff000000u; }
         else if (psm == T4HL) { v = (v & 15) << 24; wmask = 0x0f000000u; }
         else if (psm == T4HH) { v = (v & 15) << 28; wmask = 0xf0000000u; }
+        if (wmask == 0xffffffffu) { st32(a, v); return; }
         o = ld32(a);
         st32(a, (o & ~wmask) | (v & wmask));
         return;
@@ -162,6 +163,7 @@ static void px_put(int psm, u32 bp, u32 bw, int x, int y, u32 v, u32 wmask)
         a = psm == CT16 ? a16(bp, bw, x, y, blk16) : psm == CT16S ? a16(bp, bw, x, y, blk16s)
           : psm == Z16 ? a16(bp, bw, x, y, blk16z) : a16(bp, bw, x, y, blk16sz);
         wmask &= 0xffffu;
+        if (wmask == 0xffffu) { st16(a, v); return; }
         o = ld16(a);
         st16(a, (o & ~wmask) | (v & wmask));
         return;
@@ -177,6 +179,29 @@ static void px_put(int psm, u32 bp, u32 bw, int x, int y, u32 v, u32 wmask)
         return;
     }
     }
+}
+
+
+/* relleno de un rectangulo con un valor constante (limpiezas de color y de Z).
+   Misma direccion que px_put pero calculando por fila lo que no cambia con x. */
+static void fill_rect(int psm, u32 bp, u32 bw, int x0, int x1, int y0, int y1, u32 v, u32 wmask)
+{
+    if (!bw) bw = 1;
+    if (psm == CT32 || psm == Z32 || psm == CT24 || psm == Z24) {
+        const u8 (*blk)[8] = (psm == Z32 || psm == Z24) ? blk32z : blk32;
+        if (psm == CT24 || psm == Z24) wmask &= 0xffffffu;
+        for (int y = y0; y < y1; y++) {
+            const u8 *br = blk[(y >> 3) & 3];
+            u32 rowp = bp * 64u + (u32)(y >> 5) * bw * 2048u + (u32)(((y >> 1) & 3) * 16 + (y & 1) * 2);
+            for (int x = x0; x < x1; x++) {
+                u32 a = rowp + (u32)(x >> 6) * 2048u + br[(x >> 3) & 7] * 64u + (u32)(((x >> 1) & 3) * 4 + (x & 1));
+                if (wmask == 0xffffffffu) st32(a, v); else st32(a, (ld32(a) & ~wmask) | (v & wmask));
+            }
+        }
+        return;
+    }
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) px_put(psm, bp, bw, x, y, v, wmask);
 }
 
 /* --------------------------------------------------------- registros ---- */
@@ -319,37 +344,6 @@ static void trx_local_copy(void)
 /* ---------------------------------------------------------- textura ---- */
 typedef struct { int r, g, b, a; } rgba_t;
 
-static rgba_t tex_texel(u64 tex0, u64 clamp, int iu, int iv)
-{
-    u32 tbp = (u32)bits(tex0, 0, 14), tbw = (u32)bits(tex0, 14, 6);
-    int psm = (int)bits(tex0, 20, 6), tw = 1 << bits(tex0, 26, 4), th = 1 << bits(tex0, 30, 4);
-    int wms = (int)bits(clamp, 0, 2), wmt = (int)bits(clamp, 2, 2);
-    int minu = (int)bits(clamp, 4, 10), maxu = (int)bits(clamp, 14, 10), minv = (int)bits(clamp, 24, 10), maxv = (int)bits(clamp, 34, 10);
-    u32 raw;
-    rgba_t o;
-    switch (wms) {
-    case 0: iu &= tw - 1; break;
-    case 1: iu = iu < 0 ? 0 : iu > tw - 1 ? tw - 1 : iu; break;
-    case 2: iu = iu < minu ? minu : iu > maxu ? maxu : iu; break;
-    default: iu = (iu & minu) | maxu; break;
-    }
-    switch (wmt) {
-    case 0: iv &= th - 1; break;
-    case 1: iv = iv < 0 ? 0 : iv > th - 1 ? th - 1 : iv; break;
-    case 2: iv = iv < minv ? minv : iv > maxv ? maxv : iv; break;
-    default: iv = (iv & minv) | maxv; break;
-    }
-    raw = px_get(psm, tbp, tbw, iu, iv);
-    switch (psm) {
-    case CT32: o.r = raw & 255; o.g = raw >> 8 & 255; o.b = raw >> 16 & 255; o.a = raw >> 24; break;
-    case CT24: o.r = raw & 255; o.g = raw >> 8 & 255; o.b = raw >> 16 & 255;
-        o.a = (g.texa >> 15 & 1) && raw == 0 ? 0 : (int)bits(g.texa, 0, 8); break;
-    case CT16: case CT16S: { u32 c = conv16(raw, 0); o.r = c & 255; o.g = c >> 8 & 255; o.b = c >> 16 & 255; o.a = c >> 24; break; }
-    default: { u32 c = clut[raw & 255];  o.r = c & 255; o.g = c >> 8 & 255; o.b = c >> 16 & 255; o.a = c >> 24; break; }
-    }
-    return o;
-}
-
 /* ------------------------------------------------------- rasterizado ---- */
 static inline float fclampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -362,10 +356,42 @@ typedef struct {
     int ate, atst, aref, afail, zte, ztst, date;
     int tcc, tfx, bilinear;
     int fba, ys;
+    int bA, bB, bC, bD, bfix, texa_ck, texa_a0;
+    u32 tbp, tbw; int tpsm, tw, th, wms, wmt, minu, maxu, minv, maxv;
 } drawctx_t;
 
 static drawctx_t dc;
+static unsigned ptype_dummy_;
 static unsigned ptype[8], tri_zero;
+
+static inline rgba_t tex_texel(int iu, int iv)
+{
+    u32 raw;
+    rgba_t o;
+    switch (dc.wms) {
+    case 0: iu &= dc.tw - 1; break;
+    case 1: iu = iu < 0 ? 0 : iu > dc.tw - 1 ? dc.tw - 1 : iu; break;
+    case 2: iu = iu < dc.minu ? dc.minu : iu > dc.maxu ? dc.maxu : iu; break;
+    default: iu = (iu & dc.minu) | dc.maxu; break;
+    }
+    switch (dc.wmt) {
+    case 0: iv &= dc.th - 1; break;
+    case 1: iv = iv < 0 ? 0 : iv > dc.th - 1 ? dc.th - 1 : iv; break;
+    case 2: iv = iv < dc.minv ? dc.minv : iv > dc.maxv ? dc.maxv : iv; break;
+    default: iv = (iv & dc.minv) | dc.maxv; break;
+    }
+    raw = px_get(dc.tpsm, dc.tbp, dc.tbw, iu, iv);
+    switch (dc.tpsm) {
+    case CT32: o.r = raw & 255; o.g = raw >> 8 & 255; o.b = raw >> 16 & 255; o.a = raw >> 24; break;
+    case CT24: o.r = raw & 255; o.g = raw >> 8 & 255; o.b = raw >> 16 & 255;
+        o.a = dc.texa_ck && raw == 0 ? 0 : dc.texa_a0; break;
+    case CT16: case CT16S: { u32 c = conv16(raw, 0); o.r = c & 255; o.g = c >> 8 & 255; o.b = c >> 16 & 255; o.a = c >> 24; break; }
+    default: { u32 c = clut[raw & 255];  o.r = c & 255; o.g = c >> 8 & 255; o.b = c >> 16 & 255; o.a = c >> 24; break; }
+    }
+    return o;
+}
+
+
 
 static inline int hires_of(int k)
 {
@@ -392,6 +418,14 @@ static void setup_ctx(void)
     dc.tcc = (int)bits(c->tex0, 34, 1); dc.tfx = (int)bits(c->tex0, 35, 2);
     dc.bilinear = bits(c->tex1, 5, 1) != 0 || bits(c->tex1, 6, 3) & 1;
     dc.fba = (int)bits(c->fba, 0, 1);
+    dc.bA = (int)bits(dc.alpha, 0, 2); dc.bB = (int)bits(dc.alpha, 2, 2); dc.bC = (int)bits(dc.alpha, 4, 2);
+    dc.bD = (int)bits(dc.alpha, 6, 2); dc.bfix = (int)bits(dc.alpha, 32, 8);
+    dc.texa_ck = (int)(g.texa >> 15 & 1); dc.texa_a0 = (int)bits(g.texa, 0, 8);
+    dc.tbp = (u32)bits(dc.tex0, 0, 14); dc.tbw = (u32)bits(dc.tex0, 14, 6); dc.tpsm = (int)bits(dc.tex0, 20, 6);
+    dc.tw = 1 << bits(dc.tex0, 26, 4); dc.th = 1 << bits(dc.tex0, 30, 4);
+    dc.wms = (int)bits(dc.clamp, 0, 2); dc.wmt = (int)bits(dc.clamp, 2, 2);
+    dc.minu = (int)bits(dc.clamp, 4, 10); dc.maxu = (int)bits(dc.clamp, 14, 10);
+    dc.minv = (int)bits(dc.clamp, 24, 10); dc.maxv = (int)bits(dc.clamp, 34, 10);
     dc.ys = hires_of(k) ? 2 : 1;
     if (dc.ys == 2) {
         dc.fbp = HIRES_BASE + 2 * dc.fbp; dc.zbp = (u32)(HIRES_BASE + 2 * (int)dc.zbp);
@@ -423,14 +457,16 @@ static void fragment(int x, int y, u32 z, float fr, float fg, float fb, float fa
             float fu = tu - 0.5f, fv = tv - 0.5f;
             int u0 = (int)floorf(fu), v0 = (int)floorf(fv);
             int wu = (int)((fu - (float)u0) * 256.0f), wv = (int)((fv - (float)v0) * 256.0f);
-            rgba_t a = tex_texel(dc.tex0, dc.clamp, u0, v0), b = tex_texel(dc.tex0, dc.clamp, u0 + 1, v0);
-            rgba_t c = tex_texel(dc.tex0, dc.clamp, u0, v0 + 1), d = tex_texel(dc.tex0, dc.clamp, u0 + 1, v0 + 1);
+            if (wu == 0 && wv == 0) t = tex_texel(u0, v0); else {
+            rgba_t a = tex_texel(u0, v0), b = tex_texel(u0 + 1, v0);
+            rgba_t c = tex_texel(u0, v0 + 1), d = tex_texel(u0 + 1, v0 + 1);
             t.r = (((a.r * (256 - wu) + b.r * wu) * (256 - wv) + (c.r * (256 - wu) + d.r * wu) * wv) >> 16);
             t.g = (((a.g * (256 - wu) + b.g * wu) * (256 - wv) + (c.g * (256 - wu) + d.g * wu) * wv) >> 16);
             t.b = (((a.b * (256 - wu) + b.b * wu) * (256 - wv) + (c.b * (256 - wu) + d.b * wu) * wv) >> 16);
             t.a = (((a.a * (256 - wu) + b.a * wu) * (256 - wv) + (c.a * (256 - wu) + d.a * wu) * wv) >> 16);
+            }
         } else
-        t = tex_texel(dc.tex0, dc.clamp, iu, iv);
+        t = tex_texel(iu, iv);
         switch (dc.tfx) {
         case 0:  /* MODULATE */
             r = clamp255((t.r * r) >> 7); gg = clamp255((t.g * gg) >> 7); b = clamp255((t.b * b) >> 7);
@@ -485,8 +521,7 @@ static void fragment(int x, int y, u32 z, float fr, float fg, float fb, float fa
     if (fpsm == CT16 || fpsm == CT16S) { dr = (int)((dst & 31) << 3); dg = (int)(((dst >> 5) & 31) << 3); db = (int)(((dst >> 10) & 31) << 3); da = (dst & 0x8000) ? 128 : 0; }
     else { dr = (int)(dst & 255); dg = (int)((dst >> 8) & 255); db = (int)((dst >> 16) & 255); da = (fpsm == CT24) ? 128 : (int)(dst >> 24); }
     if (dc.abe && !(g.pabe && a < 128)) {
-        int A = (int)bits(dc.alpha, 0, 2), B = (int)bits(dc.alpha, 2, 2), C = (int)bits(dc.alpha, 4, 2), D = (int)bits(dc.alpha, 6, 2);
-        int fix = (int)bits(dc.alpha, 32, 8);
+        int A = dc.bA, B = dc.bB, C = dc.bC, D = dc.bD, fix = dc.bfix;
         int sv[3] = { r, gg, b }, dv[3] = { dr, dg, db }, ov[3];
         int cc = C == 0 ? a : C == 1 ? da : fix;
         for (int i = 0; i < 3; i++) {
@@ -548,11 +583,53 @@ static void draw_sprite(const vtx_t *a, const vtx_t *b)
     if (iy0 < dc.scy0) iy0 = dc.scy0;
     if (ix1 > dc.scx1 + 1) ix1 = dc.scx1 + 1;
     if (iy1 > dc.scy1 + 1) iy1 = dc.scy1 + 1;
-    for (int y = iy0; y < iy1; y++)
-        for (int x = ix0; x < ix1; x++) {
-            float fx = dx != 0 ? ((float)x + 0.5f - a->x) / dx : 0, fy = dy != 0 ? ((float)y + 0.5f - a->y) / dy : 0;
-            fragment(x, y, b->z, b->r, b->g, b->b, b->a, ua + (ub - ua) * fx, va + (vb - va) * fy);
+    if (!dc.tme && !dc.abe && (!dc.zte || dc.ztst == 1) && ix1 > ix0 && iy1 > iy0) {
+        /* sprite liso (sin textura ni mezcla, z siempre pasa): el resultado es el mismo en todos los
+           pixeles; se decide una vez (como fragment) y se rellena */
+        int r = clamp255((int)(b->r + 0.5f)), gg = clamp255((int)(b->g + 0.5f)), bl = clamp255((int)(b->b + 0.5f));
+        int al = (int)(b->a + 0.5f); al = al < 0 ? 0 : al > 255 ? 255 : al;
+        int wr_fb = 1, wr_z = 1, dead = 0;
+        if (dc.ate) {
+            int pass;
+            switch (dc.atst) {
+            case 0: pass = 0; break; case 1: pass = 1; break;
+            case 2: pass = al < dc.aref; break; case 3: pass = al <= dc.aref; break;
+            case 4: pass = al == dc.aref; break; case 5: pass = al >= dc.aref; break;
+            case 6: pass = al > dc.aref; break; default: pass = al != dc.aref; break;
+            }
+            if (!pass) switch (dc.afail) { case 0: dead = 1; break; case 1: wr_z = 0; break; case 2: wr_fb = 0; break; default: wr_z = 0; break; }
         }
+        if (!dead) {
+            u32 fbp = (u32)dc.fbp * 32u, zbp = dc.zbp * 32u;
+            u32 zn = b->z;
+            if (dc.zpsm == Z24) zn &= 0xffffffu; else if (dc.zpsm == Z16 || dc.zpsm == Z16S) zn &= 0xffffu;
+            if (wr_fb) {
+                u32 pix, wm = ~dc.fbmsk;
+                if (dc.fpsm == CT16 || dc.fpsm == CT16S) {
+                    pix = (u32)((r >> 3) | ((gg >> 3) << 5) | ((bl >> 3) << 10) | ((al >= 128 || dc.fba) ? 0x8000 : 0)); wm &= 0xffffu;
+                } else pix = (u32)(r | gg << 8 | bl << 16 | ((u32)(dc.fba ? (al | 0x80) : al) << 24));
+                fill_rect(dc.fpsm, fbp, (u32)dc.fbw, ix0, ix1, iy0, iy1, pix, wm);
+                gsw_st.pixels += (unsigned long long)(ix1 - ix0) * (unsigned long long)(iy1 - iy0);
+            }
+            if (wr_z && dc.zte && !dc.zmsk) fill_rect((int)dc.zpsm, zbp, (u32)dc.fbw, ix0, ix1, iy0, iy1, zn, 0xffffffffu);
+        }
+        gsw_st.sprites++;
+        return;
+    }
+    {   /* las coordenadas u por columna se calculan una vez (mismas formulas, sin dividir por pixel) */
+        static float us[1024];
+        int nx = ix1 - ix0;
+        if (nx > 1024) nx = 1024;
+        for (int i = 0; i < nx; i++) {
+            float fx = dx != 0 ? ((float)(ix0 + i) + 0.5f - a->x) / dx : 0;
+            us[i] = ua + (ub - ua) * fx;
+        }
+        for (int y = iy0; y < iy1; y++) {
+            float fy = dy != 0 ? ((float)y + 0.5f - a->y) / dy : 0, vv = va + (vb - va) * fy;
+            for (int i = 0; i < nx; i++)
+                fragment(ix0 + i, y, b->z, b->r, b->g, b->b, b->a, us[i], vv);
+        }
+    }
     gsw_st.sprites++;
 }
 
@@ -977,7 +1054,7 @@ int gsw_dump_tex(const char *path)
         u32 p = px_get(psm, tbp, tbw, x, y); u8 *o = rgb + ((size_t)y * w + x) * 3;
         if (psm == CT16 || psm == CT16S) { o[0] = (u8)((p & 31) << 3); o[1] = (u8)(((p >> 5) & 31) << 3); o[2] = (u8)(((p >> 10) & 31) << 3); }
         else if (psm == CT32 || psm == CT24) { o[0] = (u8)p; o[1] = (u8)(p >> 8); o[2] = (u8)(p >> 16); }
-        else { c = tex_texel(t0, dc.clamp, x, y); o[0] = (u8)c.r; o[1] = (u8)c.g; o[2] = (u8)c.b; }
+        else { c = tex_texel(x, y); o[0] = (u8)c.r; o[1] = (u8)c.g; o[2] = (u8)c.b; }
     }
     int r = png_write(path, rgb, w, h);
     free(rgb);
