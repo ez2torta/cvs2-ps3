@@ -34,6 +34,19 @@ int fl_native_hle(const char *name)
         }
         return 1;
     }
+    /* sceDmaDebug(src, dst, pitch, w, rows): tilepatch.py de upstream sustituye
+     * los tres bucles de copia de tiles de flTransSS por esta llamada (copia
+     * `rows` filas de `w` bytes de src contiguo a dst con paso `pitch`) y
+     * devuelve w*rows para avanzar el puntero de origen.  Sin esto los
+     * 128x128 de los luchadores quedaban en cero. */
+    if (!strcmp(name, "sceDmaDebug")) {
+        uint32_t src = a0, dst = a1, pitch = a2, w = (uint32_t)r[7], rows = (uint32_t)r[8];
+        if ((int32_t)w <= 0) { r[2] = 0; r[3] = 0; return 1; }
+        for (uint32_t y = 0; y < rows; y++, dst += pitch, src += w)
+            memcpy(mem_ptr(dst, w), mem_ptr(src, w), w);
+        r[2] = (uint64_t)(uint32_t)(w * rows); r[3] = 0;
+        return 1;
+    }
     if (!strcmp(name, "flvecApplyMat") || !strcmp(name, "apply_mat")) {
         float x = gf(a1), y = gf(a1 + 4), z = gf(a1 + 8), w = gf(a1 + 12), o[4];
         for (i = 0; i < 4; i++) o[i] = mm(a2, 0, i) * x + mm(a2, 1, i) * y + mm(a2, 2, i) * z + mm(a2, 3, i) * w;

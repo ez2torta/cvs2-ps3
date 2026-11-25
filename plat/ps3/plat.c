@@ -448,7 +448,11 @@ static void watchdog(void *arg)
             /* Si el juego se queda dentro de un mismo frame mas de 20 s, se
              * saca el informe parcial (con el punto exacto) en vez de no
              * sacar nada. */
+            #ifdef CVS2_GAME
+            if (++stuck_s >= 180) {     /* en el juego, la carga puede tardar */
+#else
             if (++stuck_s >= 20) {
+#endif
                 plat_status("stalled");
                 { extern void plat_report_partial(void); plat_report_partial(); }
             }
