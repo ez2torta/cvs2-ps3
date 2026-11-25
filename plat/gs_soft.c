@@ -663,6 +663,75 @@ static void draw_sprite(const vtx_t *a, const vtx_t *b)
         gsw_st.sprites++;
         return;
     }
+    if (!dc.tme && (dc.fpsm == CT32 || dc.fpsm == CT24) && (!dc.zte || dc.zpsm == Z32 || dc.zpsm == Z24) && ix1 > ix0 && iy1 > iy0) {
+        /* sprite sin textura con mezcla y/o prueba de Z: color constante; direcciones por fila */
+        int r = clamp255((int)(b->r + 0.5f)), gg = clamp255((int)(b->g + 0.5f)), bl = clamp255((int)(b->b + 0.5f));
+        int al = (int)(b->a + 0.5f); al = al < 0 ? 0 : al > 255 ? 255 : al;
+        int wr_fb = 1, wr_z = 1;
+        if (dc.ate) {
+            int pass;
+            switch (dc.atst) {
+            case 0: pass = 0; break; case 1: pass = 1; break;
+            case 2: pass = al < dc.aref; break; case 3: pass = al <= dc.aref; break;
+            case 4: pass = al == dc.aref; break; case 5: pass = al >= dc.aref; break;
+            case 6: pass = al > dc.aref; break; default: pass = al != dc.aref; break;
+            }
+            if (!pass) switch (dc.afail) { case 0: gsw_st.sprites++; return; case 1: wr_z = 0; break; case 2: wr_fb = 0; break; default: wr_z = 0; break; }
+        }
+        {
+            const int do_blend = dc.abe && !(g.pabe && al < 128);
+            const int is24 = dc.fpsm == CT24;
+            const u32 fbp = (u32)dc.fbp * 32u, zbp = dc.zbp * 32u, bw = dc.fbw ? (u32)dc.fbw : 1u;
+            const u32 fwm = ~dc.fbmsk & (is24 ? 0xffffffu : 0xffffffffu);
+            const int zmask24 = dc.zpsm == Z24;
+            u32 zn = b->z; if (zmask24) zn &= 0xffffffu;
+            const u32 zwm = zmask24 ? 0xffffffu : 0xffffffffu;
+            const u32 pix = (u32)(r | gg << 8 | bl << 16 | ((u32)(dc.fba ? (al | 0x80) : al) << 24));
+            const int A = dc.bA, B = dc.bB, C = dc.bC, D = dc.bD, fix = dc.bfix;
+            const int sv[3] = { r, gg, bl };
+            unsigned long long npx = 0;
+            for (int y = iy0; y < iy1; y++) {
+                const u8 *fbr = blk32[(y >> 3) & 3], *zbr = blk32z[(y >> 3) & 3];
+                const u32 fy = (u32)(((y >> 1) & 3) * 16 + (y & 1) * 2);
+                const u32 frow = fbp * 64u + (u32)(y >> 5) * bw * 2048u + fy, zrow = zbp * 64u + (u32)(y >> 5) * bw * 2048u + fy;
+                for (int x = ix0; x < ix1; x++) {
+                    const u32 xo = (u32)(((x >> 1) & 3) * 4 + (x & 1));
+                    const u32 fa = frow + (u32)(x >> 6) * 2048u + fbr[(x >> 3) & 7] * 64u + xo;
+                    const u32 za = zrow + (u32)(x >> 6) * 2048u + zbr[(x >> 3) & 7] * 64u + xo;
+                    if (dc.zte) {
+                        u32 zold = ld32(za); if (zmask24) zold &= 0xffffffu;
+                        int pass;
+                        switch (dc.ztst) { case 0: pass = 0; break; case 1: pass = 1; break; case 2: pass = zn >= zold; break; default: pass = zn > zold; break; }
+                        if (gsw_zoff) pass = 1;
+                        if (!pass) continue;
+                    }
+                    if (wr_fb) {
+                        u32 out = pix;
+                        if (do_blend) {
+                            u32 dst = ld32(fa);
+                            int dv[3] = { (int)(dst & 255), (int)((dst >> 8) & 255), (int)((dst >> 16) & 255) }, ov[3];
+                            int da = is24 ? 128 : (int)(dst >> 24);
+                            int cc = C == 0 ? al : C == 1 ? da : fix;
+                            for (int i = 0; i < 3; i++) {
+                                int va = A == 0 ? sv[i] : A == 1 ? dv[i] : 0;
+                                int vb = B == 0 ? sv[i] : B == 1 ? dv[i] : 0;
+                                int vd = D == 0 ? sv[i] : D == 1 ? dv[i] : 0;
+                                int o = (((va - vb) * cc) >> 7) + vd;
+                                ov[i] = g.colclamp ? clamp255(o) : (o & 255);
+                            }
+                            out = (u32)(ov[0] | ov[1] << 8 | ov[2] << 16 | ((u32)(dc.fba ? (al | 0x80) : al) << 24));
+                        }
+                        if (fwm == 0xffffffffu) st32(fa, out); else st32(fa, (ld32(fa) & ~fwm) | (out & fwm));
+                        npx++;
+                    }
+                    if (wr_z && dc.zte && !dc.zmsk) { if (zwm == 0xffffffffu) st32(za, zn); else st32(za, (ld32(za) & ~zwm) | (zn & zwm)); }
+                }
+            }
+            gsw_st.pixels += npx;
+        }
+        gsw_st.sprites++;
+        return;
+    }
     {   /* las coordenadas u por columna se calculan una vez (mismas formulas, sin dividir por pixel) */
         static float us[1024];
         int nx = ix1 - ix0;
