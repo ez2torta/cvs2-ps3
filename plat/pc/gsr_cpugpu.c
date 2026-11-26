@@ -8,6 +8,8 @@
 #include <string.h>
 #include <math.h>
 #include "gs_rsx.h"
+extern uint64_t gs_fno;
+#define plat_frames gs_fno
 
 int gsr_on = 1;
 int gsr_init(void *c, uint32_t w, uint32_t h, uint32_t p) { (void)c; (void)w; (void)h; (void)p; return 0; }

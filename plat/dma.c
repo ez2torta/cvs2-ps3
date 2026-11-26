@@ -213,7 +213,8 @@ static void vif_word(uint32_t w)
     }
 }
 
-static void vif_feed(uint32_t addr, int nwords)
+/* src = palabras ya copiadas del guest; addr = su direccion de origen (la usa vif_src_end) */
+static void vif_feed_mem(uint32_t addr, const uint32_t *src, int nwords)
 {
     int i = 0;
     const int cap = (int)(sizeof vif.buf / sizeof vif.buf[0]);
@@ -226,7 +227,7 @@ static void vif_feed(uint32_t addr, int nwords)
             if (direct && take > 1024 - vif.bufn) take = 1024 - vif.bufn;
             if (take < 1) take = 1;
             for (k = 0; k < take; k++) {
-                uint32_t w = rd32(addr + (uint32_t)(i + k) * 4u);
+                uint32_t w = src[i + k];
                 if (vif.bufn < cap) vif.buf[vif.bufn++] = w;
             }
             vif.left -= take; i += take;
@@ -240,11 +241,151 @@ static void vif_feed(uint32_t addr, int nwords)
             continue;
         }
         vif_src_end = addr + (uint32_t)i * 4u + 4u;
-        vif_word(rd32(addr + (uint32_t)i * 4u));
+        vif_word(src[i]);
         i++;
     }
     dma_stat.vif_words += (uint32_t)nwords;
 }
+
+/* ---------------------------------------------------- hilo del GS ------ */
+/* El hilo del juego (EE) copia a una cola los paquetes VIF1/PATH3 y el fin de cada frame; otro hilo
+ * ejecuta VIF1 + VU1 + GS (+ RSX y el flip).  Todo lo que toca el GS pasa por aqui, asi que el orden
+ * se conserva.  Sin hilo (PC por defecto) cada paquete se ejecuta en el acto con el mismo codigo. */
+enum { Q_VIF = 1, Q_GIF3 = 2, Q_FRAME = 3, Q_PAD = 15 };
+#define QW   (1u << 20)                         /* palabras de 32 bits (4 MB) */
+#define QCH  8192                               /* maximo de palabras de carga util por paquete */
+static uint32_t gq[QW];
+static volatile uint32_t qhead, qtail;
+static volatile int qframes, qstarted, qdead;
+static int gs_threaded = -1;
+extern uint64_t gs_fno;
+
+#ifdef __PPU__
+#include <sys/thread.h>
+#include <unistd.h>
+#define QBAR() __asm__ volatile("lwsync" ::: "memory")
+static void q_idle(void) { usleep(30); }
+static void q_spawn(void (*fn)(void *))
+{
+    sys_ppu_thread_t t;
+    if (sysThreadCreate(&t, fn, NULL, 1000, 0x200000, 0, (char *)"cvs2-gs") != 0) gs_threaded = 0;
+}
+static void q_exit(void) { sysThreadExit(0); }
+#else
+#include <pthread.h>
+#include <sched.h>
+#include <unistd.h>
+#define QBAR() __sync_synchronize()
+static void q_idle(void) { usleep(30); }
+static void *q_tramp(void *a) { ((void (*)(void *))a)(NULL); return NULL; }
+static void q_spawn(void (*fn)(void *))
+{
+    pthread_t t;
+    if (pthread_create(&t, NULL, q_tramp, (void *)fn) != 0) gs_threaded = 0;
+}
+static void q_exit(void) {}
+#endif
+
+static void gs_exec(int type, uint32_t fno, uint32_t gaddr, const uint32_t *p, int n)
+{
+    gs_fno = fno;
+    switch (type) {
+    case Q_VIF:   vif_feed_mem(gaddr, p, n); break;
+    case Q_GIF3:  if (dma_gs_on) gsw_gif_words(3, p, n); break;
+    case Q_FRAME: gsw_frame(); break;
+    default: break;
+    }
+}
+
+static void gs_worker(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        uint32_t t = qtail, h0, total;
+        while (qhead == t) q_idle();
+        QBAR();
+        h0 = gq[t & (QW - 1)];
+        {   int type = (int)(h0 >> 28), n = (int)(h0 & 0x0fffffffu);
+            uint32_t idx = t & (QW - 1);
+            if (type == Q_PAD) total = (uint32_t)n;
+            else {
+                total = 3u + (uint32_t)n;
+                gs_exec(type, gq[idx + 1], gq[idx + 2], &gq[idx + 3], n);
+                if (type == Q_FRAME) __sync_fetch_and_sub(&qframes, 1);
+            }
+        }
+        QBAR();
+        qtail = t + total;
+    }
+    q_exit();
+}
+
+/* reserva `total` palabras contiguas; devuelve el indice de escritura */
+static uint32_t q_reserve(uint32_t total)
+{
+    uint32_t h = qhead, idx = h & (QW - 1);
+    if (idx + total > QW) {                       /* no cabe antes del final: relleno y vuelta al principio */
+        uint32_t pad = QW - idx;
+        while (QW - (qhead - qtail) < pad) q_idle();
+        gq[idx] = (uint32_t)Q_PAD << 28 | pad;
+        QBAR(); qhead = h + pad;
+        h = qhead; idx = 0;
+    }
+    while (QW - (qhead - qtail) < total) q_idle();
+    return idx;
+}
+
+static void gs_post(int type, uint32_t gaddr, const uint32_t *host, uint32_t gsrc, int n)
+{
+    extern uint64_t plat_frames;
+    if (gs_threaded < 0) {
+#ifdef __PPU__
+        gs_threaded = 1;
+#else
+        const char *e = getenv("CVS2_GSTHREAD"); gs_threaded = e && *e == '1';
+#endif
+        if (getenv("CVS2_GSTHREAD") && *getenv("CVS2_GSTHREAD") == '0') gs_threaded = 0;
+    }
+    if (!gs_threaded) {
+        static uint32_t tmp[QCH];
+        const uint32_t *p = host;
+        if (!host && n) { for (int i = 0; i < n; i++) tmp[i] = rd32(gsrc + (uint32_t)i * 4u); p = tmp; }
+        gs_exec(type, (uint32_t)plat_frames, gaddr, p, n);
+        return;
+    }
+    if (!qstarted) { qstarted = 1; q_spawn(gs_worker); if (!gs_threaded) { qstarted = 0; gs_post(type, gaddr, host, gsrc, n); return; } }
+    if (type == Q_FRAME) { while (qframes >= 2) q_idle(); __sync_fetch_and_add(&qframes, 1); }
+    {   uint32_t idx = q_reserve(3u + (uint32_t)n), h = qhead;
+        gq[idx] = (uint32_t)type << 28 | (uint32_t)n;
+        gq[idx + 1] = (uint32_t)plat_frames;
+        gq[idx + 2] = gaddr;
+        if (host) memcpy(&gq[idx + 3], host, (size_t)n * 4u);
+        else for (int i = 0; i < n; i++) gq[idx + 3 + (uint32_t)i] = rd32(gsrc + (uint32_t)i * 4u);
+        QBAR();
+        qhead = h + 3u + (uint32_t)n;
+    }
+}
+
+static void vif_feed(uint32_t addr, int nwords)
+{
+    while (nwords > 0) {
+        int c = nwords > QCH ? QCH : nwords;
+        gs_post(Q_VIF, addr, NULL, addr, c);
+        addr += (uint32_t)c * 4u; nwords -= c;
+    }
+}
+
+/* PATH3 desde el guest (gif_parse) o desde un bufer propio (HLE de gs_hle.c) */
+void dma_gif3(const uint32_t *w, int nwords)
+{
+    while (nwords > 0) {
+        int c = nwords > 1024 ? 1024 : nwords;
+        gs_post(Q_GIF3, 0, w, 0, c);
+        w += c; nwords -= c;
+    }
+}
+int dma_gs_threaded(void) { return gs_threaded > 0; }
+void dma_frame(void) { gs_post(Q_FRAME, 0, NULL, 0, 0); }
 
 /* --------------------------------------------------------------- GIF --- */
 /* Recorre paquetes GIF de una transferencia de `qwords` palabras de 128 bits.
@@ -253,12 +394,11 @@ static void vif_feed(uint32_t addr, int nwords)
 static void gif_parse(uint32_t addr, int qwords)
 {
     if (dma_gs_on) {                       /* PATH3 al GS por software, en trozos */
-        uint32_t w[1024], a = addr;
+        uint32_t a = addr;
         int left = qwords;
         while (left > 0) {
             int c = left > 256 ? 256 : left;
-            for (int i = 0; i < c * 4; i++) w[i] = rd32(a + (uint32_t)i * 4u);
-            gsw_gif_words(3, w, c * 4);
+            gs_post(Q_GIF3, 0, NULL, a, c * 4);
             a += (uint32_t)c * 16u; left -= c;
         }
     }

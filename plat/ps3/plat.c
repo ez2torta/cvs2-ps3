@@ -65,6 +65,8 @@ void plat_status(const char *msg)
                      (unsigned long long)plat_frames, (unsigned long long)guest_calls,
                      plat_last_fn, (uint32_t)r[31], (uint32_t)r[29]);
     static int tried_mkdir;
+    static volatile int status_lk;
+    while (__sync_lock_test_and_set(&status_lk, 1)) usleep(5);       /* lo llaman tambien el hilo del GS */
     if (!tried_mkdir) { sysLv2FsMkdir("/dev_hdd0/tmp", 0777); tried_mkdir = 1; }
     const char *paths[4] = { "/dev_hdd0/game/CVS2BEN01/USRDIR/cvs2_bench.txt",
                              "/dev_hdd0/tmp/cvs2_bench.txt",
@@ -82,6 +84,7 @@ void plat_status(const char *msg)
     status_first = 0;
     printf("[status] %s\n", msg);
     fflush(stdout);
+    __sync_lock_release(&status_lk);
 }
 
 void plat_watch_wr32(uint32_t a, uint32_t v)
@@ -568,7 +571,7 @@ void plat_frame(void)
         bench_calls0 = guest_calls;
     }
     plat_frames++;
-    gsw_frame();
+    { extern void dma_frame(void); dma_frame(); }
     { /* diag: cadena del mando dentro del guest (como CVS2_PAD_CHAIN en PC) */
       static uint32_t pad_prev; static int npad;
       uint32_t pad_now = rd32(0x54abd8u);
@@ -617,8 +620,10 @@ void plat_frame(void)
             double tot = (double)(now - t_prev) * k, v = (double)(prof_vu1 - v_prev) * k,
                    g = (double)(prof_gs - g_prev) * k, p = (double)(prof_present - p_prev) * k;
             char b[240];
-            snprintf(b, sizeof b, "perf f=%llu total=%.1fms (%.1f fps) vu1=%.1f gs=%.1f present=%.1f logica=%.1f calls/f=%.0f",
-                     (unsigned long long)plat_frames, tot, 1000.0 / tot, v, g, p, tot - v - g - p,
+            extern int dma_gs_threaded(void);
+            int th = dma_gs_threaded();
+            snprintf(b, sizeof b, "perf f=%llu total=%.1fms (%.1f fps) vu1=%.1f gs=%.1f present=%.1f logica=%.1f%s calls/f=%.0f",
+                     (unsigned long long)plat_frames, tot, 1000.0 / tot, v, g, p, th ? 0.0 : tot - v - g - p, th ? " (hilo GS: v+g+p van en paralelo)" : "",
                      (double)(guest_calls - c_prev) / nf);
             plat_status(b);
             snprintf(b, sizeof b, "perf2 snap=%.1f spr_liso=%.1f spr_tex=%.1f tris=%.1f getframe=%.1f autoclear=%.1f (ms/frame)",

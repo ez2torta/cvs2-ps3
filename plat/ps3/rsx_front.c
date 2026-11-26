@@ -27,6 +27,8 @@
 #include "gs_rsx.h"
 #endif
 #include "plat.h"
+extern uint64_t gs_fno;
+#define plat_frames gs_fno
 
 #define CB_SIZE   0x100000
 #define HOST_SIZE (16 * 1024 * 1024)

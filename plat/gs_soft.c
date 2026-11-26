@@ -16,6 +16,9 @@
 #include <math.h>
 #include "plat.h"
 #include "gs_soft.h"
+/* el GS puede ejecutarse en otro hilo: su numero de frame viene en cada paquete (ver dma.c) */
+uint64_t gs_fno;
+#define plat_frames gs_fno
 
 typedef uint8_t u8;
 typedef uint16_t u16;

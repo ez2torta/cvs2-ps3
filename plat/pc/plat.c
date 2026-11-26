@@ -428,7 +428,7 @@ void plat_frame(void)
     plat_frames++;
     { static long stopf = -1; if (stopf < 0) { const char *e = getenv("CVS2_STOP_FRAME"); stopf = e ? atol(e) : 0; }
       if (stopf > 0 && (long)plat_frames >= stopf) { setenv("CVS2_EXIT_CLEAN", "1", 1); plat_stop(); } }
-    gsw_frame();
+    { extern void dma_frame(void); dma_frame(); }
     plat_invoke_vblank();
     if (plat_verbose && (plat_frames % 60) == 1)
         fprintf(stderr, "[frame] %llu calls=%llu fn=%08x ra=%08x\n", (unsigned long long)plat_frames,

@@ -61,6 +61,7 @@ static void fill_clear(uint32_t a, int w, int h, int ztest)
     put_pair(a + 80, 0x10000ull | 2ull << 17, 0x47);       /* ZTE, ZTST=GEQUAL */
 }
 
+void dma_gif3(const uint32_t *w, int nwords);
 /* envia `nqw` quadwords del guest al GS (PATH3) */
 static void send_qw(uint32_t a, int nqw)
 {
@@ -68,7 +69,7 @@ static void send_qw(uint32_t a, int nqw)
     while (nqw > 0) {
         int c = nqw > 256 ? 256 : nqw;
         for (int i = 0; i < c * 4; i++) w[i] = rd32(a + (uint32_t)i * 4u);
-        gsw_gif_words(3, w, c * 4);
+        dma_gif3(w, c * 4);
         a += (uint32_t)c * 16u; nqw -= c;
     }
 }
@@ -151,7 +152,7 @@ int gs_hle_call(const char *name)
         send_qw(a0, 5);                                /* giftag0 + BITBLTBUF/TRXPOS/TRXREG/TRXDIR */
         while (total) {                                /* NLOOP es de 15 bits: se parte en trozos */
             uint32_t c = total > 0x7fff ? 0x7fff : total, t[4] = { c | 1u << 15, 2u << 26, 0, 0 };
-            gsw_gif_words(3, t, 4);
+            dma_gif3(t, 4);
             send_qw(src, (int)c);
             src += c * 16u; total -= c;
         }

@@ -11,6 +11,8 @@ void gsr_stats(char *b, int n) { if (n > 0) b[0] = 0; }
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+extern uint64_t gs_fno;
+#define plat_frames gs_fno
 static uint32_t hsum = 2166136261u; static unsigned long np;
 void gsr_prim(const gsr_state_t *s, int nv, const gsr_vtx_t *v)
 {   /* huella de todo lo que recibiria la GPU (comparacion A/B de optimizaciones del front-end) */
