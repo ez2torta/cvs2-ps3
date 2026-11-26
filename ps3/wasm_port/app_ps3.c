@@ -2,7 +2,7 @@
  * app_ps3.c  The PS3 application (F3): the arcade game as wasm2c in this process, drawn by the RSX back end, with a
  * log and captures to read over FTP. Included at the end of harness.c when built with -DCVS2_APP.
  *
- * Files (FTP): /dev_hdd0/game/CVS2WG001/USRDIR/ and /dev_hdd0/tmp/
+ * Files (FTP): /dev_hdd0/game/CVS2NAT01/USRDIR/ and /dev_hdd0/tmp/
  *   cvs2_rsx.txt        the log: boot steps, memory, ms per stage each 120 frames, back end counters
  *   shot_NNNNN_soft.ppm the game's own software render (640x480), the reference
  *   shot_NNNNN_rt.ppm   the RSX surface (640x480): compare with the one above
@@ -22,7 +22,7 @@
 #include <rsx/rsx.h>
 #include "rd_rsx.h"
 
-#define USR "/dev_hdd0/game/CVS2WG001/USRDIR/"
+#define USR "/dev_hdd0/game/CVS2NAT01/USRDIR/"
 #define TB_HZ 79800000.0
 static FILE *logf1, *logf2;
 static void say(const char* s) {

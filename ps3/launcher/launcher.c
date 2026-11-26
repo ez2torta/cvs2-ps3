@@ -6,7 +6,7 @@
  * holds only this launcher and the first full game (game_full.bin); each update is one small file, sent by FTP to the
  * game's USRDIR (or any USB stick in /cvs2/), which this applies at the next start.
  *
- * Files in /dev_hdd0/game/CVS2WG001/USRDIR/:
+ * Files in /dev_hdd0/game/CVS2NAT01/USRDIR/:
  *   game_full.bin  a whole game, compressed (in the pkg)           patch.bin  a delta from the game.self it names
  *   game.self      the game now                                    game.prev.self  the one before it
  *   launcher.txt   the log                                         rollback.txt  (if present: start game.prev.self)
@@ -23,7 +23,7 @@
 #include "zstd.h"
 
 #ifndef USR
-#define USR "/dev_hdd0/game/CVS2WG001/USRDIR/"
+#define USR "/dev_hdd0/game/CVS2NAT01/USRDIR/"
 #endif
 #ifndef USB0
 #define USB0 "/dev_usb000/cvs2/"

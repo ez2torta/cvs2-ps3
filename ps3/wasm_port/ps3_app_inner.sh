@@ -19,9 +19,9 @@ ls cvs2_*.c | grep -v impl > list.txt; echo stubs.c >> list.txt; echo /src/ps3/w
 xargs -P8 -n1 ./cc.sh < list.txt
 $P/ppu/bin/ppu-gcc *.o -L$P/ppu/lib -lrsx -lgcm_sys -lsysutil -lio -laudio -lsysmodule -lrt -lm -o ../cvs2_rsx_ps3.elf
 cd .. && ls -la cvs2_rsx_ps3.elf && $P/bin/sprxlinker cvs2_rsx_ps3.elf && rm -rf pkgg && mkdir -p pkgg/USRDIR
-$P/bin/make_self_npdrm cvs2_rsx_ps3.elf pkgg/USRDIR/EBOOT.BIN UP0001-CVS2WG001_00-0000000000000000
+$P/bin/make_self_npdrm cvs2_rsx_ps3.elf pkgg/USRDIR/EBOOT.BIN UP0001-CVS2NAT01_00-0000000000000000
 $P/bin/fself cvs2_rsx_ps3.elf pkgg/USRDIR/RELOAD.SELF
-$P/bin/sfo --title 'CvS2 arcade RSX' --appid CVS2WG001 -f $P/bin/sfo.xml pkgg/PARAM.SFO
-cp $P/bin/ICON0.PNG pkgg/ICON0.PNG
-$P/bin/pkg --contentid UP0001-CVS2WG001_00-0000000000000000 pkgg/ cvs2_arcade_rsx.pkg
+$P/bin/sfo --title 'CvS2 Naomi Native' --appid CVS2NAT01 -f $P/bin/sfo.xml pkgg/PARAM.SFO
+cp /src/ps3/launcher/assets/ICON0.PNG pkgg/ICON0.PNG
+$P/bin/pkg --contentid UP0001-CVS2NAT01_00-0000000000000000 pkgg/ cvs2_arcade_rsx.pkg
 ls -la cvs2_arcade_rsx.pkg

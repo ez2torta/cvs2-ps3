@@ -331,7 +331,7 @@ SYS_PROCESS_PARAM(1001, 0x100000)
 
 int main(void) {
     static const char* roms[] = { "/dev_usb000/SNKGD_SL.BIN", "/dev_usb001/SNKGD_SL.BIN",
-        "/dev_hdd0/game/CVS2WG001/USRDIR/SNKGD_SL.BIN", "/dev_hdd0/tmp/SNKGD_SL.BIN", "/dev_hdd0/SNKGD_SL.BIN" };
+        "/dev_hdd0/game/CVS2NAT01/USRDIR/SNKGD_SL.BIN", "/dev_hdd0/tmp/SNKGD_SL.BIN", "/dev_hdd0/SNKGD_SL.BIN" };
     unsigned frames = 3700, f, k;
     double t_init, total = 0, mx = 0, blk = 0;
     int coin = 0;
@@ -342,7 +342,7 @@ int main(void) {
     logf = fopen("/dev_hdd0/tmp/cvs2_w2c.txt", "w");
     LOG("cvs2 wasm2c on the PPU\n");
     for (k = 0; k < sizeof roms / sizeof roms[0] && rom == NULL; k++) rom = fopen(roms[k], "rb");
-    if (rom == NULL) { LOG("SNKGD_SL.BIN not found (usb or /dev_hdd0/game/CVS2WG001/USRDIR)\n"); return 1; }
+    if (rom == NULL) { LOG("SNKGD_SL.BIN not found (usb or /dev_hdd0/game/CVS2NAT01/USRDIR)\n"); return 1; }
     fseek(rom, 0, SEEK_END); rom_size = (uint32_t)ftell(rom);
     {
         sys_sem_attr_t at;

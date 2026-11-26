@@ -2,7 +2,7 @@
 # Builds the PS3 app and makes what is sent to the console. Run from the repo root.
 #   scripts/release.sh            a new build: build/release/patch.bin (a small delta from the last release)
 #   scripts/release.sh --pkg      also build/release/cvs2_arcade.pkg (the launcher + the whole game; install it once)
-# Sent by FTP to /dev_hdd0/game/CVS2WG001/USRDIR/ (or a USB stick's /cvs2/): patch.bin. The launcher applies it at the
+# Sent by FTP to /dev_hdd0/game/CVS2NAT01/USRDIR/ (or a USB stick's /cvs2/): patch.bin. The launcher applies it at the
 # next start and deletes it. Logs and captures of the game are in the same folder.
 set -e
 R=build/release; mkdir -p $R/history

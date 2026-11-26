@@ -116,7 +116,7 @@ Decisiones:
   direcciones, imagen servida por import (`host_rom_read`).
 
 ### F2: wasm2c en PS3, sin gráficos
-- **Estado (2026-11-26): paquete construido, sin probar en consola.** `scripts/build_wasm_game_ps3.sh` genera `build/gib/cvs2_arcade_w2c.pkg` (12 MB). Corre 3700 frames de lógica con el guion de botones y registra ms/frame en `/dev_hdd0/tmp/cvs2_w2c.txt`. Necesita `SNKGD_SL.BIN` en un USB (`/dev_usb000/`) o en `/dev_hdd0/game/CVS2WG001/USRDIR/`. Coroutinas con hilos PPU y semáforos.
+- **Estado (2026-11-26): paquete construido, sin probar en consola.** `scripts/build_wasm_game_ps3.sh` genera `build/gib/cvs2_arcade_w2c.pkg` (12 MB). Corre 3700 frames de lógica con el guion de botones y registra ms/frame en `/dev_hdd0/tmp/cvs2_w2c.txt`. Necesita `SNKGD_SL.BIN` en un USB (`/dev_usb000/`) o en `/dev_hdd0/game/CVS2NAT01/USRDIR/`. Coroutinas con hilos PPU y semáforos.
 - Build PSL1GHT con `WABT_BIG_ENDIAN`, lectura de `SNKGD_SL.BIN` descifrado desde HDD/USB (el descifrado se hace en PC con
   `tools/cvs2rom.py`-equivalente; DES en la consola es opcional).
 - Corrutina o hilo del juego en PPU; bucle de 59,94 Hz; log por FTP como en la línea PS2.
@@ -129,7 +129,7 @@ Decisiones:
   decodifica texturas a ARGB8 con caché por arena, niebla por vértice, vértices en clip space con w=1/z para UV con perspectiva)
   y mitad GPU (`rd_rsx.c`: 5 fragment programs NV40 en asm, `rdx_view.c` rasteriza en x86 lo mismo que recibiría la GPU y
   se parece a la salida de `rd_soft` salvo filtrado de bordes). App en `app_ps3.c`: pad, autoplay hasta el combate, capturas
-  `shot_N_{soft,rt,disp}.ppm` y log `cvs2_rsx.txt` en `/dev_hdd0/game/CVS2WG001/USRDIR/` y `/dev_hdd0/tmp/`.
+  `shot_N_{soft,rt,disp}.ppm` y log `cvs2_rsx.txt` en `/dev_hdd0/game/CVS2NAT01/USRDIR/` y `/dev_hdd0/tmp/`.
   Pendiente: mipmaps, TABLE2 de niebla, texturas swizzled (ahora lineales), `rd_gpu` (T&L en GPU), cortes de translúcidos.
 - Backend para las listas `rd` (el de gibletto usa OpenGL de función fija; aquí RSX con los shaders ya hechos para el GS
   como punto de partida): z de 24 bits, mezcla y texturas paletizadas del PVR2.
@@ -195,6 +195,6 @@ Sonda previa del juego completo: `docs/data/wasm2c_probe.md`. Datos arcade del u
 ## Empaquetado y actualizaciones
 - El pkg (`build/release/cvs2_arcade.pkg`, ~2,4 MB) contiene solo el lanzador (`ps3/launcher/launcher.c`) y `game_full.bin` (juego completo comprimido con zstd).
 - Al iniciar, el lanzador crea/actualiza `USRDIR/game.self` y lo ejecuta con `sysProcessExitSpawn2`.
-- Cada versión nueva: `scripts/release.sh` genera `build/release/patch.bin` (delta zstd `--patch-from`, ~80 KB frente a 10 MB). Se sube por FTP a `/dev_hdd0/game/CVS2WG001/USRDIR/` (o un USB en `/cvs2/`); se aplica y se borra al siguiente arranque. Verifica CRC; conserva `game.prev.self`; `rollback.txt` arranca la anterior.
+- Cada versión nueva: `scripts/release.sh` genera `build/release/patch.bin` (delta zstd `--patch-from`, ~80 KB frente a 10 MB). Se sube por FTP a `/dev_hdd0/game/CVS2NAT01/USRDIR/` (o un USB en `/cvs2/`); se aplica y se borra al siguiente arranque. Verifica CRC; conserva `game.prev.self`; `rollback.txt` arranca la anterior.
 - Probado en x86 (full + delta). Sin probar en consola: `sysProcessExitSpawn2` con fself.
 - Si no hay FTP: el patch puede ir en un USB (`/cvs2/patch.bin`), sin instalar pkg.
