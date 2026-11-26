@@ -30,7 +30,7 @@ index 4b52cd6..0121318 100644
  
  #endif
 diff --git a/ports/CMakeLists.txt b/ports/CMakeLists.txt
-index d7006c3..05c0256 100644
+index d7006c3..3ebd0e9 100644
 --- a/ports/CMakeLists.txt
 +++ b/ports/CMakeLists.txt
 @@ -129,6 +129,16 @@ set(GAME_OPTIONS
@@ -50,18 +50,17 @@ index d7006c3..05c0256 100644
  # floats in single precision, as the SH-4's: x87's wider ones round differently
  set(HOST_FLOAT)
  if(WIN32 OR CMAKE_SYSTEM_PROCESSOR MATCHES "x86|i686|AMD64|i386")
-@@ -254,6 +264,10 @@ if(PSP)
+@@ -254,6 +264,9 @@ if(PSP)
      list(FIND NAOMI_SOURCES ${PORT}/snd/s3l.c at)
      list(INSERT NAOMI_SOURCES ${at} ${PORT}/psp/snd_lines_end.c)
  endif()
 +if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
-+    # F1: no sound yet (snd_drv.c's setjmp needs wasm exception handling); its calls become host stubs
-+    list(FILTER NAOMI_SOURCES EXCLUDE REGEX "/snd/")
++    # F4: the sound is in the module; snd_drv.c's setjmp/longjmp are the embedder's host_try/host_throw (CVS2_WASM)
 +endif()
  if(CVS2_CHECK)
      list(APPEND NAOMI_SOURCES ${PORT}/naomi/host_check.c)
  endif()
-@@ -324,6 +338,8 @@ else()
+@@ -324,6 +337,8 @@ else()
          set(SYS_SOURCES ${PORT}/sys/coro_arm.c ${PORT}/sys/divzero_arm.c)
      elseif(LINUX_X86)
          set(SYS_SOURCES ${PORT}/sys/coro_i386.c ${PORT}/sys/divzero_i386.c)
@@ -70,7 +69,7 @@ index d7006c3..05c0256 100644
      else()
          message(FATAL_ERROR "port/sys has coroutines and division by zero for Windows (x86), x86 Linux and 32-bit ARM only")
      endif()
-@@ -406,6 +422,8 @@ elseif(CVS2_SDL3 AND NOT NINTENDO_3DS)
+@@ -406,6 +421,8 @@ elseif(CVS2_SDL3 AND NOT NINTENDO_3DS)
      target_link_libraries(cvs2_port PRIVATE SDL3::SDL3)
  elseif(CVS2_MISTER)
      target_link_libraries(cvs2_port PRIVATE pthread)
@@ -79,7 +78,7 @@ index d7006c3..05c0256 100644
  elseif(NOT NINTENDO_3DS)
      find_package(SDL2 REQUIRED)
      set(SDL_LIBS SDL2::SDL2main SDL2::SDL2)
-@@ -455,6 +473,10 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+@@ -455,6 +472,10 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
      set(UNDERSCORE --underscore)
      set(SYM_PREFIX _)
  endif()
@@ -90,7 +89,7 @@ index d7006c3..05c0256 100644
  function(cvs2_program NAME)
      cmake_parse_arguments(P "TEST" "PROGRAM;SUB;SYMBOLS;POINTERS;TABLE;OTHER;TEAM"
                            "SOURCES;DEFINITIONS;OPTIONS;INCLUDES;HOST;LOCAL;BSS"
-@@ -579,7 +601,7 @@ function(cvs2_program NAME)
+@@ -579,7 +600,7 @@ function(cvs2_program NAME)
                  @${OUT}/game_list.txt @${OUT}/host_list.txt --program=${P_PROGRAM} --prefix=${NAME}
                  --ram-base=${CVS2_RAM_BASE} --pointers=${POINTERS}/${P_POINTERS} --sources=${OUT}/sources.txt
                  ${PLACES}
@@ -213,6 +212,136 @@ index c6978cd..0187381 100644
  /* the 3DS draws with its GPU (port/ctr); rd_soft runs there on the one thread, for checks (CTR_SOFT), and on the
     PSP's one CPU */
  #include <time.h>
+diff --git a/ports/port/snd/snd_drv.c b/ports/port/snd/snd_drv.c
+index 4cecf23..112d763 100644
+--- a/ports/port/snd/snd_drv.c
++++ b/ports/port/snd/snd_drv.c
+@@ -5,7 +5,9 @@
+  * CPU's real speed; =2 and =4 run each FIQ (and pass) both ways from the same state and log any difference.
+  */
+ 
++#ifndef CVS2_WASM
+ #include <setjmp.h>
++#endif
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -70,7 +72,9 @@ static uint32_t rd8(uint32_t a) {
+ /* while a command runs in C, what it changes is noted so the interpreter can have it instead: the RAM's old
+    bytes, and its register writes held back to the end */
+ static int noting;
+-static jmp_buf not_c;               /* to give the command up */
++#ifndef CVS2_WASM
++static jmp_buf not_c;
++#endif               /* to give the command up */
+ static struct {
+     uint32_t a;
+     uint8_t v;
+@@ -81,8 +85,18 @@ static struct {
+ } held[256];
+ static int held_n;
+ 
++#ifdef CVS2_WASM
++/* wasm has no setjmp here: the embedder keeps the jump points (host_try runs fn(arg) and gives 1 if it was thrown to) */
++__attribute__((import_module("env"), import_name("host_try"))) int host_try(int id, void (*fn)(void*), void* arg);
++__attribute__((import_module("env"), import_name("host_throw"))) void host_throw(int id) __attribute__((noreturn));
++#endif
++
+ static void give_up(void) {
++#ifdef CVS2_WASM
++    host_throw(1);
++#else
+     longjmp(not_c, 1);
++#endif
+ }
+ 
+ static void note_old(uint32_t a, int n) {
+@@ -602,7 +616,9 @@ static void fiq_checked(void) {
+ #define SH4_WAITS 0xED00u           /* the SH4 asking the driver to wait */
+ #define MIDI_OUT 0x28A0u
+ 
++#ifndef CVS2_WASM
+ static jmp_buf not_here;
++#endif
+ static uint32_t pass_sp;            /* the main loop's stack */
+ static uint32_t missing;            /* the last routine a pass left to the interpreter */
+ static int pass_arm;                /* this pass has left some to it */
+@@ -623,7 +639,11 @@ static void hand_off(uint32_t site) {
+     s.r[15] = site;
+     arm7_set_regs(&s);
+     missing = site;
++#ifdef CVS2_WASM
++    host_throw(2);
++#else
+     longjmp(not_here, 1);
++#endif
+ }
+ 
+ /* a routine with no C yet run by the interpreter, called with r0 = arg and the stack at sp, as from the call
+@@ -721,12 +741,23 @@ static uint32_t pitch_reg(int32_t p);
+ static uint32_t pitch_slide(uint32_t slot, uint32_t ch, uint32_t reg);
+ static void record_level(uint32_t cmd, int second);
+ 
++#ifdef CVS2_WASM
++static void journal_call(void* p) {
++    struct { int (*fn)(uint32_t); uint32_t arg; int r; }* j = p;
++    j->r = j->fn(j->arg);
++}
++#endif
+ /* fn(arg) in C, its chip writes held to the end; or, if it gives up, all it did undone and -1 */
+ static int journaled(int (*fn)(uint32_t), uint32_t arg) {
+     int i, r;
+     noting = 1;
+     old_n = held_n = 0;
++#ifdef CVS2_WASM
++    struct { int (*fn)(uint32_t); uint32_t arg; int r; } jr = { fn, arg, 0 };
++    if (host_try(1, journal_call, &jr) != 0) {
++#else
+     if (setjmp(not_c) != 0) {
++#endif
+         noting = 0;
+         for (i = old_n; i-- > 0;) {
+             aica_ram[old[i].a] = old[i].v;
+@@ -735,7 +766,11 @@ static int journaled(int (*fn)(uint32_t), uint32_t arg) {
+         held_n = 0;
+         return -1;
+     }
++#ifdef CVS2_WASM
++    r = jr.r;
++#else
+     r = fn(arg);
++#endif
+     noting = 0;
+     for (i = 0; i < held_n; i++) {
+         if (held[i].size == 4) {
+@@ -2986,13 +3021,27 @@ static int interpreted_pass(void) {
+     return n;
+ }
+ 
++#ifdef CVS2_WASM
++static void pass_call(void* p) {
++    (void)p;
++    main_pass();
++}
++#endif
+ /* a pass in C from the top; what it hands to the interpreter is left there */
+ static void c_pass(void) {
+     pass_sp = arm7_sp();
+     pass_arm = 0;
++#ifdef CVS2_WASM
++    if (host_try(2, pass_call, NULL) == 0) {
++#else
+     if (setjmp(not_here) == 0) {
+         main_pass();
++#endif
++#ifdef CVS2_WASM
++    } else {
++#else
+     } else {
++#endif
+         note_missing();
+         pass_arm = 2;
+     }
 diff --git a/ports/port/tools/gen_host.py b/ports/port/tools/gen_host.py
 index b233f3c..2233123 100644
 --- a/ports/port/tools/gen_host.py
