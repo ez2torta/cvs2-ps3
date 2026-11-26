@@ -24,4 +24,11 @@ sub('''#define CALL_INDIRECT(table, t, ft, x, ...) \\
   ((void)((x) < table.size ? 0 : (TRAP(CALL_INDIRECT), 0)),       \\''')
 # ppu-gcc 7: `const char* const` ids are not constant initializers; the array form is
 sub('#if defined(__GNUC__) || defined(__clang__)\n#define FUNC_TYPE_DECL_EXTERN_T', '#if 0\n#define FUNC_TYPE_DECL_EXTERN_T')
+# CVS2_NOBOUNDS=1: the memory is a power of two (128 MB, fixed): an address is masked instead of compared, so a stray
+# access lands inside the memory (and does not trap). One AND in place of a compare and a branch on every load/store.
+import os
+if os.environ.get('CVS2_NOBOUNDS'):
+    sub('// MEMCHECK_GENERAL can be used for any memory', '''#undef MEMCHECK_DEFAULT32
+#define MEMCHECK_DEFAULT32(mem, local_memory_size, a, t) a &= 0x07FFFFFFu;
+// MEMCHECK_GENERAL can be used for any memory''')
 open(p, 'w').write(s)

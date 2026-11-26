@@ -198,3 +198,9 @@ Sonda previa del juego completo: `docs/data/wasm2c_probe.md`. Datos arcade del u
 - Cada versión nueva: `scripts/release.sh` genera `build/release/patch.bin` (delta zstd `--patch-from`, ~80 KB frente a 10 MB). Se sube por FTP a `/dev_hdd0/game/CVS2NAT01/USRDIR/` (o un USB en `/cvs2/`); se aplica y se borra al siguiente arranque. Verifica CRC; conserva `game.prev.self`; `rollback.txt` arranca la anterior.
 - Probado en x86 (full + delta). Sin probar en consola: `sysProcessExitSpawn2` con fself.
 - Si no hay FTP: el patch puede ir en un USB (`/cvs2/patch.bin`), sin instalar pkg.
+
+## F5 (preparación): memoria con máscara en vez de comprobación de límites
+- `CVS2_NOBOUNDS=1` en `patch_w2c.py` cambia la comprobación de cada load/store (comparar y saltar) por `addr &= 0x07FFFFFF` (una AND). Requiere memoria fija de 128 MB: enlazar con `CVS2_MEM=134217728 CVS2_MEMMAX=134217728 build/gib/wlink.sh` (por defecto 112 MB, con máximo de 256 MB).
+- Verificado en x86: el audio de 4000 frames es idéntico al nativo. El beneficio en la PPU (en orden) no está medido; hay que probarlo en consola.
+- Riesgo: 128 MB de wasm + arenas de texturas de 2×40 MB en los 256 MB de la PS3. Si el log muestra falta de memoria, no usarlo.
+- Un acceso fuera de rango ya no da trampa: da un valor envuelto.
