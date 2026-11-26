@@ -13,6 +13,7 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <malloc.h>
@@ -67,7 +68,7 @@ static rv_t *vbuf[2]; static uint32_t voff[2]; static int vpar;
 static uint32_t vcount, bfirst;
 
 /* texturas */
-typedef struct { uint32_t tbp, tbw, tpsm, tw, th, texgen, clutgen, pos, wrap, used; } tex_t;
+typedef struct { uint32_t tbp, tbw, tpsm, tw, th, texgen, clutgen, pos, wrap, used; uint64_t bands; } tex_t;   /* bands: franjas de filas ya decodificadas */
 static tex_t tcache[NTEX];
 static uint8_t *tring; static uint32_t troff, tpos, twrap, tring_size;
 
@@ -200,17 +201,59 @@ static tex_t *tex_lookup(const gsr_state_t *s)
     }
     if ((uint32_t)(s->tw * s->th) > MAXTEX_PX || s->tw < 1 || s->th < 1) { st_texdrop++; return 0; }
     {
-        uint64_t t0 = sysGetSystemTime();
         if (tpos + size > tring_size) { tpos = 0; twrap++; }
-        /* se decodifica directo en el anillo (solo escrituras: leer memoria de video desde la PPU es muy lento) */
-        if (gsw_tex_decode(s, (uint32_t *)(tring + tpos))) { st_texdrop++; return 0; }
+        /* se reserva el hueco; las filas se decodifican bajo demanda (tex_need), directo en el anillo (solo escrituras: leer memoria de video desde la PPU es muy lento) */
         e->tbp = s->tbp; e->tbw = s->tbw; e->tpsm = (uint32_t)s->tpsm; e->tw = (uint32_t)s->tw; e->th = (uint32_t)s->th;
-        e->texgen = s->texgen; e->clutgen = s->clutgen; e->pos = tpos; e->wrap = twrap; e->used = 1;
+        e->texgen = s->texgen; e->clutgen = s->clutgen; e->pos = tpos; e->wrap = twrap; e->used = 1; e->bands = 0;
         tpos += (size + 127u) & ~127u;
         st_texnew++;
-        st_dec_us += sysGetSystemTime() - t0;
     }
     return e;
+}
+
+/* decodifica las franjas de filas de la textura que usa esta primitiva y aun no estan (con margen para el bilineal y el envoltorio) */
+static void tex_need_rows(tex_t *e, const gsr_state_t *s, int lo, int hi)
+{
+    int th = (int)e->th, bh = th >= 64 ? th / 64 : 1, nb = th / bh, b0, b1, b;
+    uint64_t want, miss;
+    uint32_t *dst = (uint32_t *)(tring + e->pos);
+    if (lo < 0) lo = 0;
+    if (hi > th) hi = th;
+    if (hi <= lo) return;
+    b0 = lo / bh; b1 = (hi - 1) / bh;
+    want = (b1 >= 63 ? ~0ull : ((1ull << (b1 + 1)) - 1)) & ~((1ull << b0) - 1);
+    miss = want & ~e->bands;
+    if (!miss) return;
+    {
+        uint64_t t0 = sysGetSystemTime();
+        for (b = b0; b <= b1; b++) {
+            int run;
+            if (!(miss >> b & 1)) continue;
+            for (run = b; run + 1 <= b1 && (miss >> (run + 1) & 1); run++) ;
+            gsw_tex_decode_rows(s, dst, b * bh, (run + 1) * bh > th ? th : (run + 1) * bh);
+            b = run;
+        }
+        st_dec_us += sysGetSystemTime() - t0;
+    }
+    e->bands |= want;
+    (void)nb;
+}
+static void tex_need(tex_t *e, const gsr_state_t *s, float vlo, float vhi)
+{
+    int th = (int)e->th, lo, hi;
+    if (!(vlo == vlo) || !(vhi == vhi) || vlo < -1e6f || vhi > 1e6f) { tex_need_rows(e, s, 0, th); return; }   /* NaN o fuera de rango: entera */
+    lo = (int)floorf(vlo) - 1; hi = (int)ceilf(vhi) + 1;
+    if (s->wmt == 1) { tex_need_rows(e, s, lo, hi); return; }                                          /* clamp */
+    if (s->wmt == 0) {                                                                                /* repeat */
+        if (hi - lo >= th) { tex_need_rows(e, s, 0, th); return; }
+        {
+            int l = ((lo % th) + th) % th, h = l + (hi - lo);
+            if (h <= th) tex_need_rows(e, s, l, h);
+            else { tex_need_rows(e, s, l, th); tex_need_rows(e, s, 0, h - th); }
+        }
+        return;
+    }
+    tex_need_rows(e, s, 0, th);                                                                        /* region: entera */
 }
 
 static void bind_tex(const tex_t *e, int bilinear, int wms, int wmt)
@@ -328,7 +371,9 @@ static void flush(void)
 }
 
 /* ------------------------------------------------------------------ primitivas */
-static inline float zscale(int zpsm) { return zpsm == 0x30 ? 4294967296.0f : zpsm == 0x31 ? 16777216.0f : 65536.0f; }
+/* Escala de z: el juego usa z de 24 bits (maximo observado 16777006) tambien en buffers Z32; dividir por 2^32 dejaba 256 unidades por nivel
+ * del buffer de 24 bits del RSX y las capas del HUD (z separados por ~16) quedaban al mismo nivel y se pintaban por orden de dibujo. */
+static inline float zscale(int zpsm) { return zpsm == 0x30 || zpsm == 0x31 ? 16777216.0f : 65536.0f; }
 
 void gsr_prim(const gsr_state_t *s0, int nv, const gsr_vtx_t *v)
 {
@@ -385,6 +430,11 @@ void gsr_prim(const gsr_state_t *s0, int nv, const gsr_vtx_t *v)
         bfirst = vcount;
     }
     var = bvar;
+    if (btex && bst.tme) {      /* filas de la textura que usa esta primitiva (cada primitiva del lote puede usar otra zona) */
+        float vlo = v[0].v, vhi = v[0].v;
+        for (i = 1; i < nv; i++) { if (v[i].v < vlo) vlo = v[i].v; if (v[i].v > vhi) vhi = v[i].v; }
+        tex_need(btex, &bst, vlo, vhi);
+    }
 
     /* escalas del color segun variante (ver cabecera) */
     switch (var) {
@@ -400,7 +450,7 @@ void gsr_prim(const gsr_state_t *s0, int nv, const gsr_vtx_t *v)
         for (i = 0; i < nv; i++) {
             rv_t *o = &q[i];
             o->x = v[i].x * sx - 1.0f; o->y = 1.0f - v[i].y * sy;
-            o->z = v[i].z / zs * 2.0f - 1.0f; o->w = 1.0f;
+            { float zz = v[i].z; if (zz > zs - 1.0f) zz = zs - 1.0f; o->z = zz / zs * 2.0f - 1.0f; } o->w = 1.0f;
             o->u = v[i].u / (float)(s.tw ? s.tw : 1); o->v = v[i].v / (float)(s.th ? s.th : 1);
             o->r = v[i].r * rs; o->g = v[i].g * rs; o->b = v[i].b * rs;
             o->a = var == V_DEC_TCC ? (blend ? 255.0f / 128.0f : 1.0f) : v[i].a * as;
