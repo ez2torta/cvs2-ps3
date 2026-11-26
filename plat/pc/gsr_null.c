@@ -19,14 +19,14 @@ void gsr_prim(const gsr_state_t *s, int nv, const gsr_vtx_t *v)
     b = (const uint8_t *)v; n = (size_t)nv * sizeof *v;
     for (i = 0; i < n; i++) { hsum ^= b[i]; hsum *= 16777619u; }
     {   /* CVS2_FBSUM=frame: resumen de destinos de dibujo (fbp/fbw/psm/scissor) de ese frame y de lo que se lee como textura */
-        extern uint64_t plat_frames; static long ff = -1; static struct { int fbp, fbw, fpsm, scy1, n, tn; } d[64]; static int nd;
+        extern uint64_t plat_frames; static long ff = -1; static struct { int fbp, fbw, fpsm, scy1, scx0, scx1, scy0, n, tn; } d[64]; static int nd;
         if (ff < 0) { const char *e = getenv("CVS2_FBSUM"); ff = e ? atol(e) : 0; }
         if (ff > 0 && (long)plat_frames == ff) {
-            int k; for (k = 0; k < nd; k++) if (d[k].fbp == s->fbp && d[k].fbw == s->fbw && d[k].fpsm == s->fpsm && d[k].scy1 == s->scy1) break;
-            if (k == nd && nd < 64) { d[nd].fbp = s->fbp; d[nd].fbw = s->fbw; d[nd].fpsm = s->fpsm; d[nd].scy1 = s->scy1; d[nd].n = 0; d[nd].tn = 0; nd++; }
+            int k; for (k = 0; k < nd; k++) if (d[k].fbp == s->fbp && d[k].fbw == s->fbw && d[k].fpsm == s->fpsm && d[k].scy1 == s->scy1 && d[k].scx0 == s->scx0 && d[k].scx1 == s->scx1 && d[k].scy0 == s->scy0) break;
+            if (k == nd && nd < 64) { d[nd].fbp = s->fbp; d[nd].fbw = s->fbw; d[nd].fpsm = s->fpsm; d[nd].scy1 = s->scy1; d[nd].scx0 = s->scx0; d[nd].scx1 = s->scx1; d[nd].scy0 = s->scy0; d[nd].n = 0; d[nd].tn = 0; nd++; }
             if (k < 64) { d[k].n++; if (s->tme) d[k].tn++; if (d[k].n == 1) fprintf(stderr, "FB new fbp=%d(vram page %d) fbw=%d fpsm=%d scy1=%d first prim tbp=%x tme=%d\n", s->fbp, s->fbp * 32, s->fbw, s->fpsm, s->scy1, s->tbp, s->tme); }
         }
-        if (ff > 0 && (long)plat_frames == ff + 1 && nd) { int k; for (k = 0; k < nd; k++) fprintf(stderr, "FBSUM fbp=%d fbw=%d fpsm=%d scy1=%d prims=%d textured=%d\n", d[k].fbp, d[k].fbw, d[k].fpsm, d[k].scy1, d[k].n, d[k].tn); nd = 0; }
+        if (ff > 0 && (long)plat_frames == ff + 1 && nd) { int k; for (k = 0; k < nd; k++) fprintf(stderr, "FBSUM fbp=%d fbw=%d fpsm=%d scis x=%d..%d y=%d..%d prims=%d textured=%d\n", d[k].fbp, d[k].fbw, d[k].fpsm, d[k].scx0, d[k].scx1, d[k].scy0, d[k].scy1, d[k].n, d[k].tn); nd = 0; }
     }
     {   /* CVS2_HUDDUMP=frame: vuelca las primitivas de la franja superior (HUD) de ese frame */
         extern uint64_t plat_frames; static long hf = -1;
