@@ -20,6 +20,7 @@ typedef struct {            /* estado de dibujo: todo enteros (se compara con me
 typedef struct { float x, y, z, r, g, b, a, u, v; } gsr_vtx_t;   /* pixeles GS, z crudo, color 0..255, uv en texeles */
 
 /* lo implementa gs_soft.c */
+int      gsw_tex_decode_rows(const gsr_state_t *s, uint32_t *dst_argb, int ya, int yb);   /* filas [ya,yb) */
 int      gsw_tex_decode(const gsr_state_t *s, uint32_t *dst_argb);   /* tw*th palabras A8R8G8B8; 0 = ok */
 uint32_t gsw_tex_gen(const gsr_state_t *s);
 

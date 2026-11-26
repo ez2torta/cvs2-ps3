@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "runtime.h"
 #include "dma.h"
@@ -27,6 +28,30 @@ int  vu1_unpack_words(int cmd, int num);
 
 /* 1 = los paquetes alimentan a VU1 y al GS por software; 0 = solo se cuentan */
 int dma_gs_on;
+
+/* perfil por entrada de MSCAL: veces, ticks (PPU) / ns (PC) e instrucciones VU1; se vuelca cada 600 frames */
+struct vu1_stats { int runs, instr, xgkick, badop, bail; };
+extern struct vu1_stats vu1_st;
+#define MSC_N 2048
+static struct { uint32_t n; uint64_t ticks, instr; } msc[MSC_N];
+static uint64_t msc_clock(void)
+{
+#ifdef __PPU__
+    uint64_t t; __asm__ volatile ("mftb %0" : "=r"(t)); return t;
+#else
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
+}
+static void msc_report(uint64_t frame)
+{
+    int top[8] = {0}, i, k; uint64_t tot = 0, totn = 0, toti = 0;
+    for (i = 0; i < MSC_N; i++) { tot += msc[i].ticks; totn += msc[i].n; toti += msc[i].instr; }
+    for (k = 0; k < 8; k++) { int b = -1; for (i = 0; i < MSC_N; i++) { int d = 0, j; for (j = 0; j < k; j++) if (top[j] == i) d = 1; if (!d && msc[i].ticks && (b < 0 || msc[i].ticks > msc[b].ticks)) b = i; } if (b < 0) break; top[k] = b; }
+    plat_log("vu1prof: f=%llu mscal=%llu instr=%llu ticks=%llu", (unsigned long long)frame, (unsigned long long)totn, (unsigned long long)toti, (unsigned long long)tot);
+    for (k = 0; k < 8 && msc[top[k]].ticks; k++)
+        plat_log("  [%03x] n=%u instr=%llu %.0f%%", top[k], msc[top[k]].n, (unsigned long long)msc[top[k]].instr, tot ? 100.0 * (double)msc[top[k]].ticks / (double)tot : 0.0);
+    memset(msc, 0, sizeof msc);
+}
 
 /* perfilador: ticks del timebase (solo PPU) acumulados por categoria */
 uint64_t prof_vu1, prof_gs, prof_present;
@@ -114,7 +139,14 @@ static void vif_payload(const uint32_t *p, int n)
     case 0x31: dma_stat.vif_stcol++; if (dma_gs_on) vu1_stcol(p); break;
     case 0x4a: dma_stat.vif_mpg++; dma_stat.vif_mpg_words += (uint32_t)n;
                for (int i = 0; i < n; i++) dump32(p[i]);
-               if (dma_gs_on) { static int pl; if (getenv("CVS2_VIFLOG") && pl++ < 20) fprintf(stderr, "VIF MPG imm=%04x n=%d\n", vif.imm, n); vu1_mpg(vif.imm, p, n / 2); }
+               if (dma_gs_on) { static int pl; if (getenv("CVS2_VIFLOG") && pl++ < 20) fprintf(stderr, "VIF MPG imm=%04x n=%d\n", vif.imm, n); {   /* vu1.c identifica cada microprograma por su direccion de origen en la memoria del juego (PSP2PS2A): se la damos
+                  * ajustando ps2A para que el buffer temporal "este" donde estaba en la RAM del guest. Sin esto nunca hay coincidencia
+                  * y todo se interpreta. gs_debug 0x2000000 desactiva el modo diferido (guardaria un puntero al buffer temporal). */
+                 extern char *ps2A; extern int gs_debug, vu1_native; static int vinit;
+                 uint32_t gsrc = vif_src_end - (uint32_t)n * 4u;
+                 if (!vinit) { const char *e = getenv("CVS2_VU1_NATIVE"); vinit = 1; gs_debug |= 0x2000000; if (e && *e == '0') vu1_native = 0; }
+                 ps2A = (char *)((uintptr_t)p - (uintptr_t)(gsrc - 0x36b048u));
+                 vu1_mpg(vif.imm, p, n / 2); } }
                break;
     case 0x50:
     case 0x51: dma_stat.vif_direct += (uint32_t)n / 4; if (dma_gs_on) gsw_gif_words(2, p, n & ~3); break;
@@ -170,7 +202,10 @@ static void vif_word(uint32_t w)
         if (dma_gs_on) {
             extern uint64_t plat_frames; static int ml; if (getenv("CVS2_VIFLOG") && plat_frames >= 900 && ml++ < 40) fprintf(stderr, "VIF MSCAL cmd=%02x imm=%04x\n", vif.cmd, vif.imm);
             { uint64_t t0 = prof_tb(), g0 = prof_gs;
-              vu1_mscal(vif.cmd == 0x17 ? -1 : vif.imm);
+              { uint64_t m0 = msc_clock(); int i0 = vu1_st.instr; extern uint64_t plat_frames; static uint64_t lastrep;
+                vu1_mscal(vif.cmd == 0x17 ? -1 : vif.imm);
+                { int e = vif.cmd == 0x17 ? 0 : (vif.imm & (MSC_N - 1)); msc[e].n++; msc[e].ticks += msc_clock() - m0; msc[e].instr += (uint32_t)(vu1_st.instr - i0); }
+                if (plat_frames >= lastrep + 900) { extern void vu1_report(void); lastrep = plat_frames; vu1_report(); } }
               prof_vu1 += prof_tb() - t0 - (prof_gs - g0); }   /* sin el GS que dispara XGKICK */
         }
         break;
@@ -180,7 +215,34 @@ static void vif_word(uint32_t w)
 
 static void vif_feed(uint32_t addr, int nwords)
 {
-    for (int i = 0; i < nwords; i++) { vif_src_end = addr + (uint32_t)i * 4u + 4u; vif_word(rd32(addr + (uint32_t)i * 4u)); }
+    int i = 0;
+    const int cap = (int)(sizeof vif.buf / sizeof vif.buf[0]);
+    while (i < nwords) {
+        if (vif.left > 0) {
+            /* dentro de una carga util (UNPACK/DIRECT/MPG...): se acumulan las palabras de una vez, sin pasar por la
+             * maquina de estados palabra a palabra. Mismo comportamiento que vif_word (descarta lo que no cabe en vif.buf). */
+            const int direct = (vif.cmd == 0x50 || vif.cmd == 0x51);
+            int take = vif.left < nwords - i ? vif.left : nwords - i, k;
+            if (direct && take > 1024 - vif.bufn) take = 1024 - vif.bufn;
+            if (take < 1) take = 1;
+            for (k = 0; k < take; k++) {
+                uint32_t w = rd32(addr + (uint32_t)(i + k) * 4u);
+                if (vif.bufn < cap) vif.buf[vif.bufn++] = w;
+            }
+            vif.left -= take; i += take;
+            vif_src_end = addr + (uint32_t)i * 4u;
+            if (direct && vif.left && vif.bufn >= 1024) {
+                dma_stat.vif_direct += (uint32_t)vif.bufn / 4;
+                if (dma_gs_on) gsw_gif_words(2, vif.buf, vif.bufn);
+                vif.bufn = 0;
+            }
+            if (!vif.left) { vif_payload(vif.buf, vif.bufn); vif.bufn = 0; }
+            continue;
+        }
+        vif_src_end = addr + (uint32_t)i * 4u + 4u;
+        vif_word(rd32(addr + (uint32_t)i * 4u));
+        i++;
+    }
     dma_stat.vif_words += (uint32_t)nwords;
 }
 

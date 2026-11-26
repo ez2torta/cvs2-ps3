@@ -252,7 +252,9 @@ static u32 clut[256];                    /* RGBA8888 (alpha en escala GS 0..128.
 #ifdef CVS2_GS_RSX
 #include "gs_rsx.h"
 static u32 clut_gen = 1, wr_gen = 1, page_gen[1024];
-static inline void clut_set(int e, u32 v) { if (clut[e] != v) { clut[e] = v; clut_gen++; } }
+static int nocache;   /* CVS2_NOCACHE=1: sin caches (A/B) */
+static u32 clut_slot_gen[16];
+static inline void clut_set(int e, u32 v) { if (clut[e] != v) { clut[e] = v; clut_gen++; clut_slot_gen[(e >> 4) & 15]++; } }
 #else
 static inline void clut_set(int e, u32 v) { clut[e] = v; }
 #endif
@@ -287,6 +289,32 @@ static void clut_load(u64 tex0)
     int n = (psm == T4 || psm == T4HL || psm == T4HH) ? 16 : 256;
     int base = (n == 16) ? (int)csa * 16 : 0;
     if (!(psm == T8 || psm == T8H || n == 16)) return;
+#ifdef CVS2_GS_RSX
+    {   /* misma peticion y origen sin tocar desde la ultima carga de esa franja: la paleta ya esta
+         * (el juego recarga la misma muchas veces por frame). Franjas: 16 de 16 colores y 1 de 256, que se invalidan entre si. */
+        typedef struct { int ok; u32 cbp, cpsm, csm, csa; u64 texa, texclut; u32 gen; } cl_t;
+        static cl_t slot[17];
+        cl_t *l = n == 16 ? &slot[csa & 15] : &slot[16];
+        u32 pg = cbp / 32, gen = page_gen[pg > 1023 ? 1023 : pg], gen2 = page_gen[pg + 1 > 1023 ? 1023 : pg + 1];
+        if (gen2 > gen) gen = gen2;
+        if (l->ok && l->cbp == cbp && l->cpsm == cpsm && l->csm == csm && l->csa == csa &&
+            l->texa == g.texa && l->gen == gen && (csm == 0 || l->texclut == g.texclut)) {
+            static int chk = -1; static unsigned nskip, nbad;
+            if (chk < 0) { const char *e = getenv("CVS2_CLUTCHK"); chk = e && *e && *e != '0'; }
+            if (!chk) return;
+            {   /* verificacion: se hace la carga completa y se comprueba que la paleta no cambia */
+                u32 keep[256]; memcpy(keep, clut, sizeof keep);
+                l->ok = 0; clut_load(tex0);
+                nskip++;
+                if (memcmp(keep, clut, sizeof keep)) { nbad++; plat_log("clutchk: DIFERENCIA n=%d cbp=%u csa=%u (%u malas de %u)", n, cbp, csa, nbad, nskip); }
+                else if ((nskip & 4095) == 0) plat_log("clutchk: %u omisiones verificadas, %u distintas", nskip, nbad);
+                return;
+            }
+        }
+        if (n == 16) slot[16].ok = 0; else for (int k = 0; k < 16; k++) slot[k].ok = 0;
+        l->ok = 1; l->cbp = cbp; l->cpsm = cpsm; l->csm = csm; l->csa = csa; l->texa = g.texa; l->texclut = g.texclut; l->gen = gen;
+    }
+#endif
     for (int i = 0; i < n; i++) {
         int e = base + i, x, y;
         if (e > 255) break;
@@ -355,12 +383,21 @@ static u32 span_gen(u32 bp, u32 bw, int psm, int tw, int th)
 /* huella del contenido de la paleta que usa la textura (16 o 256 entradas), cacheada por generacion de carga */
 static u32 clut_hash_for(int psm, u64 tex0)
 {
-    static struct { u32 gen, csa, n, h; } c;
-    u32 n = (psm == T4 || psm == T4HL || psm == T4HH) ? 16u : 256u, csa = n == 16 ? (u32)bits(tex0, 56, 5) : 0u, i, h = 2166136261u;
-    if (c.gen == clut_gen && c.csa == csa && c.n == n && c.h) return c.h;
-    for (i = 0; i < n && csa * 16u + i < 256u; i++) { h ^= clut[csa * 16u + i]; h *= 16777619u; }
+    /* cache por franja: 16 de 16 colores (clave: generacion de esa franja) y una de 256 (clave: generacion global) */
+    static struct { u32 gen, h; } c16[16], c256;
+    u32 i, h = 2166136261u;
+    if (psm == T4 || psm == T4HL || psm == T4HH) {
+        u32 csa = (u32)bits(tex0, 56, 5) & 15u, g16 = clut_slot_gen[csa] + 1u;
+        if (!nocache && c16[csa].gen == g16) return c16[csa].h;
+        for (i = 0; i < 16; i++) { h ^= clut[csa * 16u + i]; h *= 16777619u; }
+        if (!h) h = 1;
+        c16[csa].gen = g16; c16[csa].h = h;
+        return h;
+    }
+    if (!nocache && c256.gen == clut_gen + 1u) return c256.h;
+    for (i = 0; i < 256; i++) { h ^= clut[i]; h *= 16777619u; }
     if (!h) h = 1;
-    c.gen = clut_gen; c.csa = csa; c.n = n; c.h = h;
+    c256.gen = clut_gen + 1u; c256.h = h;
     return h;
 }
 #define MARK_PAGES(bp, bw, psm, y, h) mark_pages(bp, bw, psm, y, h)
@@ -370,7 +407,7 @@ static u32 clut_hash_for(int psm, u64 tex0)
 
 /* ---- transferencias ---- */
 static struct {
-    int active, dpsm, x, y, sx, rrw, rrh, remaining;
+    int active, dpsm, x, y, sx, sy0, rrw, rrh, remaining;
     u32 dbp, dbw;
     u32 acc; int accn;
 } tr;
@@ -381,7 +418,7 @@ static void tr_start(void)
     tr.dbw = (u32)bits(g.bitbltbuf, 48, 6);
     tr.dpsm = (int)bits(g.bitbltbuf, 56, 6);
     tr.sx = (int)bits(g.trxpos, 32, 11);
-    tr.y = (int)bits(g.trxpos, 48, 11);
+    tr.y = (int)bits(g.trxpos, 48, 11); tr.sy0 = tr.y;
     tr.x = tr.sx;
     tr.rrw = (int)bits(g.trxreg, 0, 12);
     tr.rrh = (int)bits(g.trxreg, 32, 12);
@@ -395,13 +432,30 @@ static void tr_start(void)
     { static int d; if (d++ < 40) plat_log("gs: upload dbp=%x dbw=%d psm=%x pos=%d,%d size=%dx%d\n", tr.dbp, tr.dbw, tr.dpsm, tr.sx, tr.y, tr.rrw, tr.rrh); }
 }
 
+static int slow_upload = -1;      /* CVS2_SLOWUPLOAD=1: camino original (verificacion A/B) */
+static inline int slow_up(void)
+{
+    if (slow_upload < 0) { const char *e = getenv("CVS2_SLOWUPLOAD"); slow_upload = e && *e && *e != '0'; }
+    return slow_upload;
+}
 static void tr_pixel(u32 v)
 {
     if (!tr.active) return;
-    px_put(tr.dpsm, tr.dbp, tr.dbw, tr.x, tr.y, v, 0xffffffffu);
+    if (slow_up()) px_put(tr.dpsm, tr.dbp, tr.dbw, tr.x, tr.y, v, 0xffffffffu);
+    else {   /* escritura directa de los formatos habituales (mascara completa); el resto pasa por px_put */
+        const u32 bw = tr.dbw ? tr.dbw : 1;
+        switch (tr.dpsm) {
+        case CT32: st32(a32(tr.dbp, bw, tr.x, tr.y, blk32), v); break;
+        case Z32:  st32(a32(tr.dbp, bw, tr.x, tr.y, blk32z), v); break;
+        case CT16: st16(a16(tr.dbp, bw, tr.x, tr.y, blk16), v); break;
+        case CT16S: st16(a16(tr.dbp, bw, tr.x, tr.y, blk16s), v); break;
+        case T8: vram[a8(tr.dbp, bw, tr.x, tr.y) & (VRAM_SIZE - 1)] = (u8)v; break;
+        default: px_put(tr.dpsm, tr.dbp, tr.dbw, tr.x, tr.y, v, 0xffffffffu); break;
+        }
+    }
     gsw_st.upload_px++;
     if (++tr.x >= tr.sx + tr.rrw) { tr.x = tr.sx; tr.y++; }
-    if (--tr.remaining <= 0) tr.active = 0;
+    if (--tr.remaining <= 0) { tr.active = 0; MARK_PAGES(tr.dbp, tr.dbw, tr.dpsm, tr.sy0, tr.rrh); }   /* marca otra vez al terminar: una textura decodificada a mitad de subida no debe quedar vigente */
 }
 
 static void tr_byte(u8 b)
@@ -421,7 +475,28 @@ static void tr_byte(u8 b)
 
 static void image_words(const u32 *w, int n)
 {
-    for (int i = 0; i < n && tr.active; i++) {
+    int i;
+    if (tr.active && tr.accn == 0 && !slow_up()) {        /* alineado: se procesa por palabra en vez de por byte */
+        switch (tr.dpsm) {
+        case CT32: case Z32:
+            for (i = 0; i < n && tr.active; i++) tr_pixel(w[i]);
+            return;
+        case CT16: case CT16S: case Z16: case Z16S:
+            for (i = 0; i < n && tr.active; i++) { u32 v = w[i]; tr_pixel(v & 0xffffu); tr_pixel(v >> 16); }
+            return;
+        case T8: case T8H:
+            for (i = 0; i < n && tr.active; i++) { u32 v = w[i]; tr_pixel(v & 255u); tr_pixel((v >> 8) & 255u); tr_pixel((v >> 16) & 255u); tr_pixel(v >> 24); }
+            return;
+        case T4: case T4HL: case T4HH:
+            for (i = 0; i < n && tr.active; i++) {
+                u32 v = w[i];
+                for (int k = 0; k < 8; k++) tr_pixel((v >> (4 * k)) & 15u);
+            }
+            return;
+        default: break;
+        }
+    }
+    for (i = 0; i < n && tr.active; i++) {
         u32 v = w[i];
         tr_byte((u8)v); tr_byte((u8)(v >> 8)); tr_byte((u8)(v >> 16)); tr_byte((u8)(v >> 24));
     }
@@ -501,8 +576,13 @@ static inline int hires_of(int k)
     return gsw_progressive && bits(c->frame, 16, 6) == 10 && bits(c->scissor, 48, 11) < 256;
 }
 
+static int nocache = -1;
+static u32 ctx_ver = 1, setup_ver;   /* ctx_ver sube al escribir registros de estado; setup_ver = version con que se armo dc */
 static void setup_ctx(void)
 {
+    if (nocache < 0) { const char *e = getenv("CVS2_NOCACHE"); nocache = e && *e && *e != '0'; }
+    if (!nocache && setup_ver == ctx_ver) return;
+    setup_ver = ctx_ver;
     int k = (int)bits(g.prim, 9, 1);
     const ctxregs_t *c = &g.c[k];
     dc.tme = (int)bits(g.prim, 4, 1); dc.abe = (int)bits(g.prim, 6, 1);
@@ -886,20 +966,136 @@ static void draw_line(const vtx_t *a, const vtx_t *b)
 }
 
 #ifdef CVS2_GS_RSX
-int gsw_tex_decode(const gsr_state_t *st, uint32_t *dst)
+/* ---- decodificador rapido: calcula por fila lo que no cambia con x, lee por bloques y usa la paleta ya en ARGB ---- */
+static inline u32 ldw_le(const u8 *p) { u32 v; memcpy(&v, p, 4);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    v = __builtin_bswap32(v);
+#endif
+    return v; }
+static inline u32 ldh_le(const u8 *p) { u16 v; memcpy(&v, p, 2);
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    v = __builtin_bswap16(v);
+#endif
+    return v; }
+
+/* filas [ya, yb) de la textura; devuelve 0 si el formato/tamano no tiene camino rapido */
+static int tex_decode_fast(int psm, u32 bp, u32 bw, int tw, int th, int ya, int yb, u32 *dst)
+{
+    static const u8 off32[8] = { 0, 4, 16, 20, 32, 36, 48, 52 };    /* bytes dentro de la fila de un bloque 8x8 de 32 bits */
+    const u32 vmask = VRAM_SIZE - 1;
+    u32 clutd[256], ta0 = (u32)bits(g.texa, 0, 8), ta1 = (u32)bits(g.texa, 32, 8);
+    int ck = (int)(g.texa >> 15 & 1), y, i;
+    (void)th;
+    if (!bw) bw = 1;
+    if (psm == T8 || psm == T4) {
+        for (i = 0; i < 256; i++) { u32 c = clut[i]; clutd[i] = (c & 0xff00ff00u) | ((c & 255u) << 16) | ((c >> 16) & 255u); }
+    }
+    switch (psm) {
+    case CT32: case CT24: {
+        if (tw < 8) return 0;
+        for (y = ya; y < yb; y++) {
+            const u8 *br = blk32[(y >> 3) & 3];
+            u32 rowp = bp * 64u + (u32)(y >> 5) * bw * 2048u + (u32)(((y >> 1) & 3) * 16 + (y & 1) * 2);
+            u32 *o = dst + (size_t)y * (u32)tw;
+            for (int x = 0; x < tw; x += 8) {
+                const u8 *p = vram + (((rowp + (u32)(x >> 6) * 2048u + br[(x >> 3) & 7] * 64u) * 4u) & vmask);
+                for (i = 0; i < 8; i++) {
+                    u32 raw = ldw_le(p + off32[i]);
+                    if (psm == CT32) o[x + i] = (raw & 0xff00ff00u) | ((raw & 255u) << 16) | ((raw >> 16) & 255u);
+                    else { raw &= 0xffffffu; o[x + i] = ((ck && raw == 0) ? 0u : ta0 << 24) | (raw & 0xff00u) | ((raw & 255u) << 16) | (raw >> 16); }
+                }
+            }
+        }
+        return 1; }
+    case CT16: case CT16S: {
+        const u8 (*blk)[4] = psm == CT16 ? blk16 : blk16s;
+        u8 c16[16];
+        if (tw < 16) return 0;
+        for (y = ya; y < yb; y++) {
+            u32 *o = dst + (size_t)y * (u32)tw;
+            for (i = 0; i < 16; i++) c16[i] = (u8)col16(i, y & 7);
+            for (int x = 0; x < tw; x += 16) {
+                u32 hb = bp * 128u + ((u32)(y >> 6) * bw + (u32)(x >> 6)) * 4096u + blk[(y >> 3) & 7][(x >> 4) & 3] * 128u;
+                for (i = 0; i < 16; i++) {
+                    u32 v = ldh_le(vram + (((hb + c16[i]) * 2u) & vmask));
+                    u32 a = (v & 0x8000u) ? ta1 : ta0;
+                    if (ck && (v & 0x7fffu) == 0) a = 0;
+                    o[x + i] = a << 24 | (v & 31u) << 19 | ((v >> 5) & 31u) << 11 | ((v >> 10) & 31u) << 3;
+                }
+            }
+        }
+        return 1; }
+    case T8: {
+        u32 pgw = (bw + 1) >> 1; u8 c8[16];
+        if (!pgw) pgw = 1;
+        if (tw < 16) return 0;
+        for (y = ya; y < yb; y++) {
+            u32 *o = dst + (size_t)y * (u32)tw;
+            for (i = 0; i < 16; i++) c8[i] = (u8)col8f(i, y & 15);
+            for (int x = 0; x < tw; x += 16) {
+                const u8 *p = vram + ((bp * 256u + ((u32)(y >> 6) * pgw + (u32)(x >> 7)) * 8192u + blk32[(y >> 4) & 3][(x >> 4) & 7] * 256u) & vmask);
+                for (i = 0; i < 16; i++) o[x + i] = clutd[p[c8[i]]];
+            }
+        }
+        return 1; }
+    case T4: {
+        u32 pgw = (bw + 1) >> 1; u16 c4[32];
+        if (!pgw) pgw = 1;
+        if (tw < 32) return 0;
+        for (y = ya; y < yb; y++) {
+            u32 *o = dst + (size_t)y * (u32)tw;
+            for (i = 0; i < 32; i++) c4[i] = (u16)col4(i, y & 15);
+            for (int x = 0; x < tw; x += 32) {
+                u32 nb = bp * 512u + ((u32)(y >> 7) * pgw + (u32)(x >> 7)) * 16384u + blk16[(y >> 4) & 7][(x >> 5) & 3] * 512u;
+                const u8 *p = vram + ((nb >> 1) & vmask);       /* nb es multiplo de 512: el bloque empieza en un byte entero */
+                for (i = 0; i < 32; i++) { u8 b = p[c4[i] >> 1]; o[x + i] = clutd[(c4[i] & 1) ? b >> 4 : b & 15]; }
+            }
+        }
+        return 1; }
+    default: return 0;
+    }
+}
+
+/* decodifica las filas [ya, yb) (camino rapido o, si no lo hay, texel a texel) */
+int gsw_tex_decode_rows(const gsr_state_t *st, uint32_t *dst, int ya, int yb)
 {
     drawctx_t saved = dc;
+    static int chk = -1;
+    setup_ver = 0;                /* esta funcion toca dc: obliga a rearmarlo */
     int x, y;
+    if (ya < 0) ya = 0;
+    if (yb > st->th) yb = st->th;
     dc.tpsm = st->tpsm; dc.tbp = st->tbp; dc.tbw = st->tbw; dc.tw = st->tw; dc.th = st->th; dc.wms = 1; dc.wmt = 1;
     dc.texa_ck = (int)(g.texa >> 15 & 1); dc.texa_a0 = (int)bits(g.texa, 0, 8);
-    for (y = 0; y < st->th; y++)
-        for (x = 0; x < st->tw; x++) {
-            rgba_t t = tex_texel(x, y);
-            dst[y * st->tw + x] = ((uint32_t)(t.a & 255) << 24) | ((uint32_t)(t.r & 255) << 16) | ((uint32_t)(t.g & 255) << 8) | (uint32_t)(t.b & 255);
+    if (chk < 0) { const char *e = getenv("CVS2_TEXCHK"); chk = e && *e && *e != '0'; }
+    if (!tex_decode_fast(st->tpsm, st->tbp, st->tbw, st->tw, st->th, ya, yb, dst) || chk) {
+        uint32_t *ref = dst;
+        static uint32_t *tmp; static size_t tmpn;
+        int fast_ok = chk;
+        if (chk) {      /* verificacion: el camino lento escribe en un buffer aparte y se compara con el rapido */
+            size_t n = (size_t)st->tw * (size_t)st->th;
+            if (tmpn < n) { free(tmp); tmp = (uint32_t *)malloc(n * 4); tmpn = n; }
+            ref = tmp;
         }
+        for (y = ya; y < yb; y++)
+            for (x = 0; x < st->tw; x++) {
+                rgba_t t = tex_texel(x, y);
+                ref[(size_t)y * (size_t)st->tw + (size_t)x] = ((uint32_t)(t.a & 255) << 24) | ((uint32_t)(t.r & 255) << 16) | ((uint32_t)(t.g & 255) << 8) | (uint32_t)(t.b & 255);
+            }
+        if (fast_ok) {
+            static unsigned nchk, nbad, nfast; size_t off = (size_t)ya * (size_t)st->tw, n = (size_t)(yb - ya) * (size_t)st->tw;
+            int hadfast = tex_decode_fast(st->tpsm, st->tbp, st->tbw, st->tw, st->th, ya, yb, dst);
+            nchk++;
+            if (hadfast) { nfast++; if (memcmp(dst + off, ref + off, n * 4)) { nbad++; plat_log("texchk: DIFERENCIA psm=%02x %dx%d tbw=%u tbp=%u (%u malas de %u, %u rapidas)", st->tpsm, st->tw, st->th, st->tbw, st->tbp, nbad, nchk, nfast); } }
+            else memcpy(dst + off, ref + off, n * 4);
+            if ((nchk & 1023) == 0) plat_log("texchk: %u comprobadas, %u por camino rapido, %u distintas", nchk, nfast, nbad);
+        }
+    }
     dc = saved;
     return 0;
 }
+
+int gsw_tex_decode(const gsr_state_t *st, uint32_t *dst) { return gsw_tex_decode_rows(st, dst, 0, st->th); }
 
 static void rsx_emit(int type)
 {
@@ -1065,6 +1261,7 @@ static void vertex_kick(u32 xr, u32 yr, u32 z, int draw)
 /* -------------------------------------------------------- registros ----- */
 static void reg_write(int a, u64 d)
 {
+    if (a <= 0x1c ? (a != 0x01 && a != 0x02 && a != 0x03 && a != 0x04 && a != 0x05 && a != 0x0c && a != 0x0d) : (a == 0x3b || (a >= 0x40 && a <= 0x4f && a != 0x45 && a != 0x46 && a != 0x49))) ctx_ver++;
     switch (a) {
     case 0x00: g.prim = d & 0x7ff; vqn = 0; break;
     case 0x01: g.rgbaq = d & 0xffffffffull; g.q = (u32)(d >> 32); break;
@@ -1401,7 +1598,7 @@ int gsw_selftest(void)
 void gsw_init(void)
 {
     memset(vram, 0, sizeof vram);
-    memset(&g, 0, sizeof g);
+    memset(&g, 0, sizeof g); ctx_ver++;
     memset(clut, 0, sizeof clut);
     memset(&gif_p1, 0, sizeof gif_p1); memset(&gif_p2, 0, sizeof gif_p2); memset(&gif_p3, 0, sizeof gif_p3);
     vqn = 0;
@@ -1422,7 +1619,11 @@ void gsw_init(void)
 /* ------------------------------------------------- arranque y por frame -- */
 extern int dma_gs_on;
 extern uint64_t plat_frames;
+#ifdef __PPU__
+static int shot_every = 0, shot_n;      /* en la PS3 no se guardan capturas por defecto (escribir el PNG frena el juego) */
+#else
 static int shot_every = 300, shot_n;
+#endif
 static const char *shot_dir = ".";
 
 static void gsw_ctor(void) __attribute__((constructor));
@@ -1462,6 +1663,16 @@ void gsw_frame(void)
 {
     char path[256];
     if (!gsw_enabled) return;
+    {   /* CVS2_VRAMSUM=N: huella de la VRAM emulada y de la paleta cada N frames (comparar ejecuciones A/B) */
+        static int every = -1;
+        if (every < 0) { const char *e = getenv("CVS2_VRAMSUM"); every = e ? atoi(e) : 0; }
+        if (every > 0 && plat_frames && (plat_frames % (uint64_t)every) == 0) {
+            u32 h = 2166136261u; size_t i;
+            for (i = 0; i < VRAM_SIZE; i++) { h ^= vram[i]; h *= 16777619u; }
+            for (i = 0; i < 256; i++) { h ^= clut[i]; h *= 16777619u; }
+            plat_log("vramsum f=%llu %08x", (unsigned long long)plat_frames, h);
+        }
+    }
     /* sceGsSetDefClear/sceGsSwapDBuffDc son HLE vacios: nadie limpia el buffer entre frames.
        Se vuelca antes de limpiar y se limpia el area visible 640x224 (provisional). */
     if (shot_every > 0 && plat_frames && (plat_frames % (uint64_t)shot_every) == 0 && shot_n < 200) {

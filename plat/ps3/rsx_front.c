@@ -168,6 +168,54 @@ static void blit(uint32_t *dst)
     }
 }
 
+/* Capturas de pantalla para depurar el RSX: si existe "shots.txt" en USRDIR con "every=N" o una lista de frames,
+ * se guarda el buffer de video ya mostrado como shot_FFFFF.ppm (1280x720). Se leen por FTP. */
+static int shot_list[64], shot_n, shot_every, shot_loaded, shot_count;
+static volatile int shot_req;   /* L3+R3 en el mando: captura en el siguiente frame */
+static void shots_load(void)
+{
+    plat_file *f = plat_file_open("shots.txt", 0);
+    char b[512]; int n, i = 0;
+    shot_loaded = 1;
+    if (!f) return;
+    n = plat_file_read(f, b, (int)sizeof b - 1); plat_file_close(f);
+    if (n <= 0) return;
+    b[n] = 0;
+    if (sscanf(b, "every=%d", &shot_every) == 1) return;
+    { char *q = b; while (*q && shot_n < 64) { int v = (int)strtol(q, &q, 10); if (v > 0) shot_list[shot_n++] = v; while (*q && (*q < '0' || *q > '9')) q++; } }
+    (void)i;
+}
+static void shot_save(const uint32_t *src, uint64_t frame)
+{
+    char nm[48]; plat_file *f; uint8_t *row; uint32_t y, x;
+    if (shot_count >= 40) return;
+    snprintf(nm, sizeof nm, "shot_%05llu.ppm", (unsigned long long)frame);
+    f = plat_file_open(nm, 1);
+    if (!f) return;
+    { char h[32]; int hl = snprintf(h, sizeof h, "P6\n%u %u\n255\n", dw, dh); plat_file_write(f, h, hl); }
+    row = (uint8_t *)malloc(dw * 3);
+    if (row) {
+        for (y = 0; y < dh; y++) {
+            const uint32_t *p = src + (size_t)y * (dpitch / 4);
+            for (x = 0; x < dw; x++) { uint32_t c = p[x]; row[x * 3] = (uint8_t)(c >> 16); row[x * 3 + 1] = (uint8_t)(c >> 8); row[x * 3 + 2] = (uint8_t)c; }
+            plat_file_write(f, row, (int)(dw * 3));
+        }
+        free(row);
+    }
+    plat_file_close(f);
+    shot_count++;
+    { char b[64]; snprintf(b, sizeof b, "rsx: captura %s", nm); plat_status(b); }
+}
+static int shot_due(uint64_t fr)
+{
+    int i;
+    if (!shot_loaded) shots_load();
+    if (shot_req) { shot_req = 0; return 1; }
+    if (shot_every > 0) return fr > 0 && (fr % (uint64_t)shot_every) == 0;
+    for (i = 0; i < shot_n; i++) if ((uint64_t)shot_list[i] == fr) return 1;
+    return 0;
+}
+
 extern uint64_t prof_present;
 static inline uint64_t tbr(void) { uint64_t t; __asm__ volatile ("mftb %0" : "=r"(t)); return t; }
 
@@ -185,6 +233,7 @@ void sdl_present(void)
         gsr_present(foff[cur]);
         if (!first) wait_rsx();
         first = 0;
+        if (shot_due(plat_frames)) shot_save(fbuf[(cur + NBUF - 1) % NBUF], plat_frames);   /* el buffer ya mostrado */
         gcmSetFlip(ctx, cur);
         rsxFlushBuffer(ctx);
         gcmSetWaitFlip(ctx);
@@ -259,6 +308,7 @@ uint32_t sdl_pad_keys(int port)
     if (d.BTN_R2)       m |= 0x0200;
     if (d.BTN_L3)       m |= 0x0002;
     if (d.BTN_R3)       m |= 0x0004;
+    { static int prev; int both = (m & 6) == 6; if (both && !prev) shot_req = 1; prev = both; }
     last[port] = m;
     return m;
 }

@@ -128,7 +128,13 @@ void plat_log(const char *fmt, ...)
     plat_status(b);
 }
 void plat_fatal(const char *fmt, ...) { (void)fmt; sysProcessExit(1); }
-void rt_log(const char *fmt, ...) { (void)fmt; }
+void rt_log(const char *fmt, ...)
+{
+    char b[400]; va_list ap; int n;
+    va_start(ap, fmt); n = vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
+    while (n > 0 && (b[n - 1] == '\n' || b[n - 1] == '\r')) b[--n] = 0;
+    if (n > 0) plat_log("%s", b);
+}
 void rt_boot(const char *fmt, ...) { (void)fmt; }
 void rt_log_flush(void) {}
 void rt_exit(void) { sysProcessExit(0); }
@@ -417,8 +423,48 @@ void plat_unimpl(uint32_t addr)
     }
 }
 void plat_bad_sp(uint32_t a) { (void)a; }
+/* perfil por funcion del guest: el tiempo entre dos entradas a funcion (sin GS/VU1/present) se atribuye a la funcion anterior */
+static struct { uint32_t a, calls; uint64_t ticks; } fprof[2048];
+static uint64_t fp_t, fp_ex;
+extern uint64_t prof_gs, prof_vu1, prof_present;
+static void fp_note(uint32_t prev)
+{
+    uint64_t now, ex, dt;
+    uint32_t i, n;
+    __asm__ volatile ("mftb %0" : "=r"(now));
+    ex = prof_gs + prof_vu1 + prof_present;
+    dt = now - fp_t - (ex - fp_ex);
+    if (!fp_t || dt > (1ull << 40)) dt = 0;
+    fp_t = now; fp_ex = ex;
+    i = ((prev >> 2) * 2654435761u) >> 21;
+    for (n = 0; n < 2048; n++, i++) {
+        i &= 2047;
+        if (fprof[i].a == prev || !fprof[i].a) { fprof[i].a = prev; fprof[i].calls++; fprof[i].ticks += dt; return; }
+    }
+}
+static void fp_report(uint64_t frames, double hz)
+{
+    int k, j, shown = 0;
+    char b[200];
+    uint64_t tot = 0;
+    for (k = 0; k < 2048; k++) tot += fprof[k].ticks;
+    snprintf(b, sizeof b, "fprof logica total=%.1f ms/frame (%llu frames)", (double)tot * 1000.0 / (hz * (double)frames), (unsigned long long)frames);
+    plat_status(b);
+    for (j = 0; j < 22; j++) {
+        int best = -1;
+        for (k = 0; k < 2048; k++) if (fprof[k].a && (best < 0 || fprof[k].ticks > fprof[best].ticks)) best = k;
+        if (best < 0 || !fprof[best].ticks) break;
+        snprintf(b, sizeof b, "fprof fn=%08x %.2f ms/f  calls/f=%.0f  %.0f ns/call", fprof[best].a,
+                 (double)fprof[best].ticks * 1000.0 / (hz * (double)frames), (double)fprof[best].calls / (double)frames,
+                 (double)fprof[best].ticks * 1e9 / (hz * (double)fprof[best].calls));
+        plat_status(b);
+        fprof[best].ticks = 0; shown++;
+    }
+    memset(fprof, 0, sizeof fprof);
+}
 void plat_check_sp(uint32_t a)
 {
+    { uint32_t prev = plat_last_fn; if (prev) fp_note(prev); }
     plat_last_fn = a;
     if (a == 0x00124290u) {
         static int n;
@@ -582,6 +628,7 @@ void plat_frame(void)
             snd_stats(b, sizeof b);
             plat_status(b);
         }
+        { static uint64_t fpf; if (plat_frames - fpf >= 1800 && t_prev) { fp_report(plat_frames - fpf, (double)bench_hz); fpf = plat_frames; } else if (!fpf) fpf = plat_frames; }
         for (int q = 0; q < 8; q++) cat_prev[q] = prof_cat[q];
         t_prev = now; v_prev = prof_vu1; g_prev = prof_gs; p_prev = prof_present; f_prev = plat_frames; c_prev = guest_calls;
       }

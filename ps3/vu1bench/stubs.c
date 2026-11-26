@@ -5,7 +5,7 @@
 char *ps2A, *ps2B;
 
 int gs_debug, gs_skip, gs_native, gs_ge3d = 1, gs_zband, gs_dstale_ok = 1;
-int r13_offmask, r13_dbg, r14_dbg, r14_offmask, r10_offmask, rt_frames, rt_prof_fine, rt_zone_on, rt_zone_fine;
+int r13_offmask, r13_dbg, r14_dbg, r14_offmask, r10_offmask, rt_frames, rt_prof_fine = 1, rt_zone_on, rt_zone_fine;
 u32_ rt_prof_acc[8];
 int gs_zhud = 1;
 zseg_t zseg_lo[256], zseg_hi[4];
@@ -28,7 +28,14 @@ void rt_fatal(const char *fmt, ...)
     va_end(ap);
     abort();
 }
-int rt_prof(int c) { (void)c; return 0; }
+/* reloj del perfil fino de VU1 (microsegundos, sin signo de 32 bits): lo usa vu1.c si rt_prof_fine != 0 */
+#ifdef __PPU__
+static inline unsigned long long prof_now_us(void) { unsigned long long t; __asm__ volatile ("mftb %0" : "=r"(t)); return t / 80ull; }   /* timebase ~79,8 MHz */
+#else
+#include <time.h>
+static inline unsigned long long prof_now_us(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (unsigned long long)ts.tv_sec * 1000000ull + (unsigned long long)ts.tv_nsec / 1000ull; }
+#endif
+int rt_prof(int c) { if (c >= 0 && c < 8) rt_prof_acc[c] = (u32_)prof_now_us(); return 0; }
 int rt_zone_pf(int c) { (void)c; return 0; }
 int rt_zone_sw(int z) { (void)z; return -1; }
 void rt_zone_back(int o) { (void)o; }

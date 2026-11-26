@@ -59,6 +59,7 @@ static struct { int fbp; uint32_t *mem; uint32_t off; } surf[NSURF];
 static int nsurf;
 static uint32_t *zmem; static uint32_t zoff;
 static int cur_sfp = -2, cur_sw, cur_sh;        /* superficie activa (fbp; -1 = pantalla) */
+static int gsr_prog = 1;   /* salida progresiva: los campos 640x224 se dibujan a 640x448 */
 static int draw_fbp = -1, draw_w = 640, draw_h = 224;   /* ultimo destino de dibujo (para presentar y limpiar) */
 
 /* vertices */
@@ -69,7 +70,7 @@ static uint32_t vcount, bfirst;
 typedef struct { uint32_t tbp, tbw, tpsm, tw, th, texgen, clutgen, pos, wrap, used; } tex_t;
 static tex_t tcache[NTEX];
 static uint8_t *tring; static uint32_t troff, tpos, twrap, tring_size;
-static uint32_t *scratch; static uint32_t scratch_px;
+
 
 /* lote actual */
 static gsr_state_t bst; static int bopen, bvar, bblend;
@@ -125,13 +126,7 @@ int gsr_init(void *gcm_ctx, uint32_t w, uint32_t h, uint32_t pitch)
     if (!zmem) say("gsr: FALLO z");
     ddepth = alloc_rsx(64, dpitch * dh, &ddoff);
     if (!ddepth) say("gsr: FALLO z de pantalla");
-    {   /* buffer temporal de decodificacion (memoria principal, escasa): se baja de tamano si no cabe */
-        uint32_t px = MAXTEX_PX;
-        while (px >= 16384 && !(scratch = memalign(128, px * 4))) px >>= 1;
-        scratch_px = scratch ? px : 0;
-        { char b[96]; snprintf(b, sizeof b, "gsr: buffer temporal %u KB (%s)", px * 4 / 1024, scratch ? "ok" : "FALLO"); say(b); }
-    }
-    if (!tring || !zmem || !ddepth || !scratch) { say("gsr: sin memoria (texturas/z)"); return -1; }
+    if (!tring || !zmem || !ddepth) { say("gsr: sin memoria (texturas/z)"); return -1; }
     memset(zmem, 0, SURF_PITCH * SURF_H);       /* z = 0 (la GS limpia a 0 con GEQUAL) */
     memset(ddepth, 0, dpitch * dh);
     gsr_on = 1;
@@ -203,12 +198,12 @@ static tex_t *tex_lookup(const gsr_state_t *s)
         st_texhit++;
         return e;
     }
-    if ((uint32_t)(s->tw * s->th) > scratch_px || s->tw < 1 || s->th < 1) { st_texdrop++; return 0; }
+    if ((uint32_t)(s->tw * s->th) > MAXTEX_PX || s->tw < 1 || s->th < 1) { st_texdrop++; return 0; }
     {
         uint64_t t0 = sysGetSystemTime();
-        if (gsw_tex_decode(s, scratch)) { st_texdrop++; return 0; }
         if (tpos + size > tring_size) { tpos = 0; twrap++; }
-        memcpy(tring + tpos, scratch, size);
+        /* se decodifica directo en el anillo (solo escrituras: leer memoria de video desde la PPU es muy lento) */
+        if (gsw_tex_decode(s, (uint32_t *)(tring + tpos))) { st_texdrop++; return 0; }
         e->tbp = s->tbp; e->tbw = s->tbw; e->tpsm = (uint32_t)s->tpsm; e->tw = (uint32_t)s->tw; e->th = (uint32_t)s->th;
         e->texgen = s->texgen; e->clutgen = s->clutgen; e->pos = tpos; e->wrap = twrap; e->used = 1;
         tpos += (size + 127u) & ~127u;
@@ -251,6 +246,11 @@ static void set_blend(const gsr_state_t *s)
     else if (A == 1 && B == 0 && D == 0) { sf = icf; df = cf; }
     else if (A == 2 && B == 0 && D == 1) { sf = cf; df = GCM_ONE; eq = GCM_FUNC_REVERSE_SUBTRACT; }
     else if (A == 2 && B == 1 && D == 1) { sf = GCM_ZERO; df = icf; }
+    else if (A == 1 && B == 2 && D == 0) { sf = GCM_ONE; df = cf; }      /* Cd*C + Cs (aditivo con el destino) */
+    else if (A == 1 && B == 2 && D == 2) { sf = GCM_ZERO; df = cf; }     /* Cd*C */
+    else if (A == B && D == 0) { sf = GCM_ONE; df = GCM_ZERO; }          /* (A-A)*C + Cs = Cs */
+    else if (A == B && D == 1) { sf = GCM_ZERO; df = GCM_ONE; }          /* = Cd */
+    else if (A == B) { sf = GCM_ZERO; df = GCM_ZERO; }                   /* = 0 */
     rsxSetBlendEnable(ctx, GCM_TRUE);
     rsxSetBlendFunc(ctx, sf, df, GCM_ONE, GCM_ZERO);
     rsxSetBlendEquation(ctx, eq, GCM_FUNC_ADD);
@@ -271,9 +271,11 @@ static uint32_t alpha_func(int atst)
 static void apply_state(const gsr_state_t *s, tex_t *t, int var)
 {
     uint32_t mask = 0;
-    int h = s->scy1 + 1 > 256 ? SURF_H : 256;
+    int lh = s->scy1 + 1 > 256 ? SURF_H : 256;                 /* altura logica de la GS */
+    int ys = gsr_prog ? SURF_H / lh : 1;                         /* progresivo: campos de 224 lineas se dibujan a 448 (Y x2) */
+    int h = lh * ys;
     int w = s->fbw * 64; if (w < 64 || w > SURF_W) w = 640;
-    int x0 = s->scx0, y0 = s->scy0, x1 = s->scx1 + 1, y1 = s->scy1 + 1;
+    int x0 = s->scx0, y0 = s->scy0 * ys, x1 = s->scx1 + 1, y1 = (s->scy1 + 1) * ys;
     use_target(s->fbp, w, h);
     if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > w) x1 = w; if (y1 > h) y1 = h;
     if (x1 <= x0 || y1 <= y0) { x0 = 0; y0 = 0; x1 = 1; y1 = 1; }
@@ -418,6 +420,7 @@ void gsr_prim(const gsr_state_t *s0, int nv, const gsr_vtx_t *v)
     vcount += (uint32_t)n;
     st_verts += (uint32_t)n;
     draw_fbp = s.fbp; draw_w = w; draw_h = s.scy1 + 1 > 0 && s.scy1 + 1 <= 512 ? s.scy1 + 1 : 224;
+    if (gsr_prog && s.scy1 + 1 <= 256) draw_h *= 2;
 }
 
 /* ------------------------------------------------------------------ presentacion */
