@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""objcopy para objetos wasm (llvm-objcopy no sabe): solo lo que usa gen_host.py.
+uso: wasm_objcopy [--redefine-syms=FICHERO] [--globalize-symbol=NOMBRE]... ENTRADA SALIDA
+Edita la tabla de simbolos de la seccion 'linking': renombra y/o hace global (quita LOCAL y HIDDEN) un simbolo definido."""
+import sys
+
+LOCAL, HIDDEN, UNDEF, EXPLICIT = 0x2, 0x4, 0x10, 0x40
+
+
+def leb(b, i):
+    r = s = 0
+    while True:
+        x = b[i]; i += 1
+        r |= (x & 0x7F) << s; s += 7
+        if not x & 0x80:
+            return r, i
+
+
+def enc(v):
+    o = bytearray()
+    while True:
+        x = v & 0x7F; v >>= 7
+        if v:
+            o.append(x | 0x80)
+        else:
+            o.append(x); return bytes(o)
+
+
+def edit_symtab(p, ren, glob):
+    n, i = leb(p, 0)
+    out = bytearray(enc(n))
+    for _ in range(n):
+        kind = p[i]; i += 1
+        flags, i = leb(p, i)
+        out.append(kind)
+        def name_at(i):
+            ln, j = leb(p, i)
+            return p[j:j + ln].decode(), j + ln
+        if kind in (0, 2, 4, 5):          # func, global, event, table
+            idx, j = leb(p, i)
+            nm = None
+            if not flags & UNDEF or flags & EXPLICIT:
+                nm, j2 = name_at(j)
+            else:
+                j2 = j
+            rest = p[j2:j2]
+            new_flags = flags
+            new_nm = nm
+            if nm is not None and not flags & UNDEF:
+                if nm in ren: new_nm = ren[nm]
+                if nm in glob or new_nm in glob: new_flags = flags & ~(LOCAL | HIDDEN)
+            out += enc(new_flags) + enc(idx)
+            if nm is not None:
+                b = new_nm.encode(); out += enc(len(b)) + b
+            i = j2
+        elif kind == 1:                   # data
+            nm, j = name_at(i)
+            new_flags, new_nm = flags, nm
+            if not flags & UNDEF:
+                if nm in ren: new_nm = ren[nm]
+                if nm in glob or new_nm in glob: new_flags = flags & ~(LOCAL | HIDDEN)
+            b = new_nm.encode()
+            out += enc(new_flags) + enc(len(b)) + b
+            if not flags & UNDEF:
+                seg, j = leb(p, j); off, j = leb(p, j); size, j = leb(p, j)
+                out += enc(seg) + enc(off) + enc(size)
+            i = j
+        elif kind == 3:                   # section
+            sec, j = leb(p, i)
+            out += enc(flags) + enc(sec); i = j
+        else:
+            raise SystemExit("simbolo de tipo %d no soportado" % kind)
+    return bytes(out)
+
+
+def main():
+    ren, glob, files = {}, set(), []
+    for a in sys.argv[1:]:
+        if a.startswith("--redefine-syms="):
+            for line in open(a.split("=", 1)[1]):
+                q = line.split()
+                if len(q) == 2:
+                    ren[q[0]] = q[1]
+        elif a.startswith("--globalize-symbol="):
+            glob.add(a.split("=", 1)[1])
+        elif a.startswith("-"):
+            raise SystemExit("opcion no soportada: " + a)
+        else:
+            files.append(a)
+    src, dst = files
+    b = open(src, "rb").read()
+    out = bytearray(b[:8]); i = 8
+    while i < len(b):
+        sid = b[i]; size, j = leb(b, i + 1); body = b[j:j + size]; i = j + size
+        if sid == 0:
+            ln, k = leb(body, 0)
+            if body[k:k + ln] == b"linking":
+                ver, k2 = leb(body, k + ln)
+                new = bytearray(body[:k + ln]) + enc(ver)
+                k = k2
+                while k < len(body):
+                    st = body[k]; sz, k3 = leb(body, k + 1); pay = body[k3:k3 + sz]; k = k3 + sz
+                    if st == 8:
+                        pay = edit_symtab(pay, ren, glob)
+                    new += bytes([st]) + enc(len(pay)) + pay
+                body = bytes(new)
+        out += bytes([sid]) + enc(len(body)) + body
+    open(dst, "wb").write(out)
+
+
+main()

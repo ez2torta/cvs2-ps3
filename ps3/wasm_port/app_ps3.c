@@ -1,0 +1,386 @@
+/*
+ * app_ps3.c  The PS3 application (F3): the arcade game as wasm2c in this process, drawn by the RSX back end, with a
+ * log and captures to read over FTP. Included at the end of harness.c when built with -DCVS2_APP.
+ *
+ * Files (FTP): /dev_hdd0/game/CVS2WG001/USRDIR/ and /dev_hdd0/tmp/
+ *   cvs2_rsx.txt        the log: boot steps, memory, ms per stage each 120 frames, back end counters
+ *   shot_NNNNN_soft.ppm the game's own software render (640x480), the reference
+ *   shot_NNNNN_rt.ppm   the RSX surface (640x480): compare with the one above
+ *   shot_NNNNN_disp.ppm the display buffer
+ * Captures: frames 900 1800 3600 3640 3700 and L3+R3 on the pad (at most 14).
+ * The pad is read too; without it the game plays itself to a match (autoplay) unless noauto.txt exists in USRDIR.
+ */
+#include <unistd.h>
+#include <malloc.h>
+#include <math.h>
+#include <sysutil/video.h>
+#include <sysutil/sysutil.h>
+#include <io/pad.h>
+#include <audio/audio.h>
+#include <sys/event_queue.h>
+#include <sys/thread.h>
+#include <rsx/rsx.h>
+#include "rd_rsx.h"
+
+#define USR "/dev_hdd0/game/CVS2WG001/USRDIR/"
+#define TB_HZ 79800000.0
+static FILE *logf1, *logf2;
+static void say(const char* s) {
+    fprintf(stdout, "%s\n", s);
+    if (logf1) { fprintf(logf1, "%s\n", s); fflush(logf1); }
+    if (logf2) { fprintf(logf2, "%s\n", s); fflush(logf2); }
+}
+static void sayf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+#include <stdarg.h>
+static void sayf(const char* fmt, ...) {
+    char b[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof b, fmt, ap);
+    va_end(ap);
+    say(b);
+}
+static uint64_t now_tb(void) { return __builtin_ppc_get_timebase(); }
+static double ms_since(uint64_t t0) { return (double)(now_tb() - t0) * 1000.0 / TB_HZ; }
+
+SYS_PROCESS_PARAM(1001, 0x100000)
+
+static gcmContextData* gctx;
+static uint32_t dw, dh, dpitch;
+static uint32_t* fbuf[2];
+static uint32_t foff[2];
+static int quit_req;
+static void sysutil_cb(u64 status, u64 param, void* usrdata) {
+    (void)param; (void)usrdata;
+    if (status == SYSUTIL_EXIT_GAME) quit_req = 1;
+}
+
+static int video_init(void) {
+    videoState st; videoResolution res; videoConfiguration vc;
+    void* host = memalign(1024 * 1024, 16u << 20);
+    uint32_t id, i;
+    if (!host || rsxInit(&gctx, 0x100000, 16u << 20, host) != 0) { say("rsx: rsxInit fallo"); return -1; }
+    if (videoGetState(0, 0, &st) != 0 || st.state != 0) { say("rsx: sin salida de video"); return -1; }
+    id = st.displayMode.resolution;
+    if (videoGetResolutionAvailability(VIDEO_PRIMARY, VIDEO_RESOLUTION_720, VIDEO_ASPECT_AUTO, 0) == 1) id = VIDEO_RESOLUTION_720;
+    if (videoGetResolution(id, &res) != 0) { say("rsx: videoGetResolution fallo"); return -1; }
+    memset(&vc, 0, sizeof vc);
+    vc.resolution = id; vc.format = VIDEO_BUFFER_FORMAT_XRGB; vc.pitch = res.width * 4; vc.aspect = VIDEO_ASPECT_AUTO;
+    if (videoConfigure(VIDEO_PRIMARY, &vc, NULL, 0) != 0) { say("rsx: videoConfigure fallo"); return -1; }
+    dw = res.width; dh = res.height; dpitch = res.width * 4;
+    sayf("rsx: video %ux%u", dw, dh);
+    gcmSetFlipMode(GCM_FLIP_VSYNC);
+    for (i = 0; i < 2; i++) {
+        fbuf[i] = rsxMemalign(64, dpitch * dh);
+        if (!fbuf[i] || rsxAddressToOffset(fbuf[i], &foff[i]) != 0) { say("rsx: sin memoria de video"); return -1; }
+        gcmSetDisplayBuffer(i, foff[i], dpitch, dw, dh);
+        memset(fbuf[i], 0, dpitch * dh);
+    }
+    gcmResetFlipStatus();
+    return 0;
+}
+
+static uint64_t nflip;
+static void wait_flip(void) {
+    uint32_t n = 0;
+    while (gcmGetFlipStatus() != 0) {
+        usleep(200);
+        if (++n == 15000) {
+            static int rep;
+            if (rep++ < 5) {
+                gcmControlRegister* c = gcmGetControlRegister();
+                sayf("rsx: FLIP COLGADO 3 s: get=%08x put=%08x ref=%08x frame=%llu", c->get, c->put, c->ref, (unsigned long long)nflip);
+            }
+            break;
+        }
+    }
+    gcmResetFlipStatus();
+}
+
+/* pad -> the board's bits (JVS): square B1, triangle B2, R1 B3, cross B4, circle B5, R2 B6, start START, select coin */
+static padInfo pinfo;
+static int pad_coin, pad_shot;
+static uint32_t pad_bits(int port) {
+    padData d;
+    uint32_t m = 0;
+    static uint32_t last[2];
+    if (ioPadGetInfo(&pinfo) != 0 || !pinfo.status[port]) { last[port] = 0; return 0; }
+    if (ioPadGetData((u32)port, &d) != 0) return last[port];
+    if (d.len == 0) return last[port];
+    if (d.BTN_UP) m |= 0x2000; if (d.BTN_DOWN) m |= 0x1000; if (d.BTN_LEFT) m |= 0x0800; if (d.BTN_RIGHT) m |= 0x0400;
+    if (d.BTN_SQUARE) m |= 0x0200; if (d.BTN_TRIANGLE) m |= 0x0100; if (d.BTN_R1) m |= 0x0080; if (d.BTN_CROSS) m |= 0x0040;
+    if (d.BTN_CIRCLE) m |= 0x0020; if (d.BTN_R2) m |= 0x0010; if (d.BTN_START) m |= 0x8000;
+    if (port == 0) {
+        static int pc, ps;
+        int sel = d.BTN_SELECT, both = d.BTN_L3 && d.BTN_R3;
+        if (sel && !pc) pad_coin = 1;
+        pc = sel;
+        if (both && !ps) pad_shot = 1;
+        ps = both;
+    }
+    last[port] = m;
+    return m;
+}
+
+
+/* ---- audio: the game's frames (44100 Hz) resampled to cellAudio's 48000 Hz into a ring; a thread feeds the blocks ---- */
+#define ARING 16384u
+static float aring[ARING * 2];
+static volatile uint32_t aw, ar;
+static volatile int a_quit, a_ok;
+static uint32_t a_under, a_over, a_pushed;
+static double a_x, a_ratio_adj;
+static float a_carry[2];
+static sys_ppu_thread_t a_thread;
+static u32 a_port = 0xffffffffu;
+static audioPortConfig a_cfg;
+static sys_event_queue_t a_q;
+static sys_ipc_key_t a_key;
+#define A_BLOCKS 8
+
+static int audio_open(void) {
+    audioPortParam par;
+    if (audioInit() != 0) return -1;
+    memset(&par, 0, sizeof par);
+    par.numChannels = AUDIO_PORT_2CH; par.numBlocks = AUDIO_BLOCK_8; par.attrib = 0; par.level = 1.0f;
+    if (audioPortOpen(&par, &a_port) != 0) return -2;
+    if (audioGetPortConfig(a_port, &a_cfg) != 0) return -3;
+    if (audioCreateNotifyEventQueue(&a_q, &a_key) != 0) return -4;
+    if (audioSetNotifyEventQueue(a_key) != 0) return -5;
+    sysEventQueueDrain(a_q);
+    memset((void*)(uintptr_t)a_cfg.audioDataStart, 0, (size_t)A_BLOCKS * 2 * AUDIO_BLOCK_SAMPLES * sizeof(float));
+    if (audioPortStart(a_port) != 0) return -6;
+    return 0;
+}
+
+static void audio_thread(void* arg) {
+    uint32_t last = (uint32_t)(*(volatile u64*)(uintptr_t)a_cfg.readIndex % A_BLOCKS), wi = (last + 1) % A_BLOCKS;
+    int queued = 1;
+    (void)arg;
+    while (!a_quit) {
+        float* dst;
+        uint32_t avail, k, i;
+        for (;;) {
+            uint32_t cur = (uint32_t)(*(volatile u64*)(uintptr_t)a_cfg.readIndex % A_BLOCKS);
+            int d = (int)((cur + A_BLOCKS - last) % A_BLOCKS);
+            last = cur; queued -= d;
+            if (queued < 1) { wi = (cur + 1) % A_BLOCKS; queued = 1; }
+            if (queued < A_BLOCKS - 1) break;
+            { sys_event_t ev; sysEventQueueReceive(a_q, &ev, 50 * 1000); }
+            if (a_quit) goto out;
+        }
+        dst = (float*)(uintptr_t)a_cfg.audioDataStart + (size_t)wi * 2 * AUDIO_BLOCK_SAMPLES;
+        __sync_synchronize();
+        avail = aw - ar;
+        k = avail < AUDIO_BLOCK_SAMPLES ? avail : AUDIO_BLOCK_SAMPLES;
+        for (i = 0; i < k; i++) { uint32_t r = (ar + i) & (ARING - 1); dst[2 * i] = aring[2 * r]; dst[2 * i + 1] = aring[2 * r + 1]; }
+        for (; i < AUDIO_BLOCK_SAMPLES; i++) { dst[2 * i] = 0; dst[2 * i + 1] = 0; }
+        if (k < AUDIO_BLOCK_SAMPLES && a_pushed > 4) a_under++;
+        __sync_synchronize();
+        ar += k;
+        wi = (wi + 1) % A_BLOCKS; queued++;
+    }
+out:
+    sysThreadExit(0);
+}
+
+/* n stereo frames of 16-bit little-endian samples at 44100 Hz, as the module's memory has them */
+static void audio_push(const uint8_t* le, uint32_t n) {
+    uint32_t w = aw, fill = aw - ar;
+    double target = 2400.0, adj = ((double)fill - target) / target * 0.01;
+    double ratio, x = a_x;
+    int32_t i;
+    if (adj > 0.02) adj = 0.02; if (adj < -0.02) adj = -0.02;
+    a_ratio_adj = adj;
+    ratio = 44100.0 / 48000.0 * (1.0 + adj);
+    while (x < (double)n - 1.0) {
+        int i0 = (int)floor(x);
+        double fr = x - (double)i0;
+        float l0, r0, l1, r1;
+        if (i0 < 0) { l0 = a_carry[0]; r0 = a_carry[1]; }
+        else { int16_t a = (int16_t)(le[i0 * 4] | le[i0 * 4 + 1] << 8), b = (int16_t)(le[i0 * 4 + 2] | le[i0 * 4 + 3] << 8); l0 = (float)a / 32768.0f; r0 = (float)b / 32768.0f; }
+        { int16_t a = (int16_t)(le[(i0 + 1) * 4] | le[(i0 + 1) * 4 + 1] << 8), b = (int16_t)(le[(i0 + 1) * 4 + 2] | le[(i0 + 1) * 4 + 3] << 8); l1 = (float)a / 32768.0f; r1 = (float)b / 32768.0f; }
+        if (w - ar >= ARING - 1) { a_over++; }
+        else {
+            aring[(w & (ARING - 1)) * 2] = l0 + (l1 - l0) * (float)fr;
+            aring[(w & (ARING - 1)) * 2 + 1] = r0 + (r1 - r0) * (float)fr;
+            w++;
+        }
+        x += ratio;
+    }
+    x -= (double)n;
+    i = (int32_t)n - 1;
+    if (n) {
+        int16_t a = (int16_t)(le[i * 4] | le[i * 4 + 1] << 8), b = (int16_t)(le[i * 4 + 2] | le[i * 4 + 3] << 8);
+        a_carry[0] = (float)a / 32768.0f; a_carry[1] = (float)b / 32768.0f;
+    }
+    a_x = x;
+    __sync_synchronize();
+    aw = w;
+    a_pushed++;
+}
+
+static int shots_done;
+static void save_ppm(const char* name, const uint8_t* mem_or_null, const uint32_t* px, uint32_t w, uint32_t h, uint32_t pitch_words, int le_raw) {
+    char path[160], hd[32];
+    uint32_t y, x;
+    uint8_t* row;
+    FILE* f;
+    snprintf(path, sizeof path, USR "%s", name);
+    f = fopen(path, "wb");
+    if (!f) { snprintf(path, sizeof path, "/dev_hdd0/tmp/%s", name); f = fopen(path, "wb"); }
+    if (!f) { sayf("no pude escribir %s", name); return; }
+    fprintf(f, "P6\n%u %u\n255\n", w, h);
+    (void)hd; (void)mem_or_null;
+    row = malloc(w * 3);
+    for (y = 0; row && y < h; y++) {
+        for (x = 0; x < w; x++) {
+            uint32_t c = px[(size_t)y * pitch_words + x];
+            if (le_raw) c = __builtin_bswap32(c);
+            row[x * 3] = (uint8_t)(c >> 16); row[x * 3 + 1] = (uint8_t)(c >> 8); row[x * 3 + 2] = (uint8_t)c;
+        }
+        fwrite(row, 1, w * 3, f);
+    }
+    free(row);
+    fclose(f);
+}
+
+int main(void) {
+    static const char* roms[] = { "/dev_usb000/SNKGD_SL.BIN", "/dev_usb001/SNKGD_SL.BIN", USR "SNKGD_SL.BIN",
+        "/dev_hdd0/tmp/SNKGD_SL.BIN", "/dev_hdd0/SNKGD_SL.BIN" };
+    static const unsigned shot_frames[] = { 900, 1800, 3600, 3640, 3700 };
+    static char press[512] = "1000:start";
+    static RDX_FRAME rf;
+    unsigned f, k;
+    int autoplay = 1;
+    uint64_t t_start, tg, tb, td, tw;
+    double sg = 0, sb = 0, sd = 0, sw = 0, wmax = 0, ss = 0;
+    uint32_t lay[L_WORDS];
+    int pending_shot = -1;
+    char sb_[512];
+    for (k = 1500; k <= 2580; k += 120) { char b[32]; snprintf(b, sizeof b, ",%u:b1", k); strcat(press, b); }
+    setenv("CVS2_PRESS", press, 1);
+    logf1 = fopen(USR "cvs2_rsx.txt", "w");
+    logf2 = fopen("/dev_hdd0/tmp/cvs2_rsx.txt", "w");
+    say("cvs2 arcade: wasm2c + RSX (F3)");
+    { FILE* t = fopen(USR "noauto.txt", "rb"); if (t) { fclose(t); autoplay = 0; say("autoplay desactivado (noauto.txt)"); } }
+    {
+        void* p = malloc(120u << 20);
+        sayf("sonda de memoria: malloc(120 MB) = %s", p ? "ok" : "FALLA");
+        free(p);
+    }
+    for (k = 0; k < sizeof roms / sizeof roms[0] && rom == NULL; k++) {
+        rom = fopen(roms[k], "rb");
+        if (rom) sayf("imagen: %s", roms[k]);
+    }
+    if (!rom) { say("SNKGD_SL.BIN no encontrado (USB o USRDIR)"); return 1; }
+    fseek(rom, 0, SEEK_END); rom_size = (uint32_t)ftell(rom);
+    {
+        sys_sem_attr_t at;
+        memset(&at, 0, sizeof at);
+        at.attr_protocol = SYS_SEM_ATTR_PROTOCOL; at.attr_pshared = SYS_SEM_ATTR_PSHARED;
+        sysSemCreate(&main_coro.sem, &at, 0, 1);
+    }
+    sysUtilRegisterCallback(0, sysutil_cb, NULL);
+    if (video_init() != 0) return 3;
+    ioPadInit(7);
+    {
+        int rc = audio_open();
+        if (rc == 0 && sysThreadCreate(&a_thread, audio_thread, NULL, 800, 0x10000, THREAD_JOINABLE, "audio") == 0) { a_ok = 1; say("audio: cellAudio 48 kHz abierto"); }
+        else sayf("audio: no disponible (%d): sin sonido", rc);
+    }
+    t_start = now_tb();
+    wasm_rt_init();
+    wasm2c_cvs2_instantiate(&inst, &env_i, &wasi_i);
+    w2c_cvs2_0x5Finitialize(&inst);
+    main_coro.wsp = inst.w2c_0x5F_stack_pointer;
+    if (w2c_cvs2_cvs2_init(&inst) != 0) { say("cvs2_init fallo"); return 2; }
+    sayf("juego listo en %.2f s", ms_since(t_start) / 1000.0);
+    {
+        u32 lp = w2c_cvs2_malloc(&inst, 4 * L_WORDS);
+        w2c_cvs2_cvs2_rd_layout(&inst, lp);
+        memcpy(lay, MEM + lp, sizeof lay);
+        for (k = 0; k < L_WORDS; k++) lay[k] = __builtin_bswap32(lay[k]);   /* the module's memory is little-endian */
+        sayf("layout: frame=%u tri=%u state=%u", lay[L_FRAME], lay[L_TRI_SIZE], lay[L_STATE_SIZE]);
+    }
+    if (rdg_init(gctx, dw, dh, dpitch, lay, say) != 0) { say("rdg_init fallo: sin render"); return 4; }
+    say("bucle");
+    {
+        int cur = 0;
+        uint64_t t_loop = now_tb(), t_all = now_tb();
+        for (f = 0; !quit_req; f++) {
+            int coin = 0, shot = 0;
+            uint32_t p1, p2;
+            sysUtilCheckCallback();
+            p1 = pad_bits(0); p2 = pad_bits(1);
+            if (autoplay && f < 3000) { int c2 = 0; p1 |= pressed(0, f, &c2); p2 |= pressed(1, f, &c2); coin |= c2; }
+            if (pad_coin) { coin = 1; pad_coin = 0; }
+            for (k = 0; k < sizeof shot_frames / sizeof shot_frames[0]; k++) if (shot_frames[k] == f) shot = 1;
+            if (pad_shot) { shot = 1; pad_shot = 0; }
+            if (shots_done >= 14) shot = 0;
+            w2c_cvs2_cvs2_input(&inst, p1, p2, coin, 0);
+            tg = now_tb();
+            w2c_cvs2_cvs2_frame(&inst, 2 | shot);
+            sg += ms_since(tg);
+            {
+                uint64_t ts = now_tb();
+                u32 n = w2c_cvs2_cvs2_snd_frame(&inst), p = w2c_cvs2_cvs2_snd_ptr(&inst);
+                if (a_ok && p && n && n < 4096) audio_push(MEM + p, n);
+                ss += ms_since(ts);
+            }
+            tb = now_tb();
+            rdx_build(MEM, &rf, (int)(f & 1));
+            sb += ms_since(tb);
+            td = now_tb();
+            rdg_draw(&rf, foff[cur]);
+            sd += ms_since(td);
+            if (shot) {
+                /* the game's own picture, now; the RSX ones when the GPU has finished (next frame) */
+                u32 fb = w2c_cvs2_cvs2_fb(&inst);
+                char nm[48];
+                snprintf(nm, sizeof nm, "shot_%05u_soft.ppm", f);
+                save_ppm(nm, MEM, (const uint32_t*)(MEM + fb), 640, 480, 640, 1);
+                pending_shot = (int)f;
+            }
+            w2c_cvs2_cvs2_rd_begin(&inst);
+            tw = now_tb();
+            wait_flip();
+            gcmSetFlip(gctx, cur);
+            rsxFlushBuffer(gctx);
+            gcmSetWaitFlip(gctx);
+            { double w = ms_since(tw); sw += w; if (w > wmax) wmax = w; }
+            if (pending_shot >= 0) {
+                /* the previous flip is done and this frame's commands are queued: wait for the GPU to be idle */
+                uint32_t n = 0;
+                while (gcmGetFlipStatus() != 0 && n++ < 20000) usleep(200);
+                {
+                    char nm[48];
+                    snprintf(nm, sizeof nm, "shot_%05d_rt.ppm", pending_shot);
+                    save_ppm(nm, NULL, rdg_rt(), 640, 480, 640, 0);
+                    snprintf(nm, sizeof nm, "shot_%05d_disp.ppm", pending_shot);
+                    save_ppm(nm, NULL, fbuf[cur], dw, dh, dpitch / 4, 0);
+                    sayf("captura %d guardada (soft, rt, disp)", pending_shot);
+                    shots_done++;
+                }
+                pending_shot = -1;
+            }
+            cur ^= 1;
+            nflip++;
+            if (f % 120 == 119) {
+                double el = ms_since(t_loop);
+                sayf("frames %u: %.1f fps | juego %.2f ms | sonido %.2f | build %.2f | gpu-submit %.2f | espera flip %.2f (max %.1f)", f + 1,
+                     120.0 * 1000.0 / el, sg / 120, ss / 120, sb / 120, sd / 120, sw / 120, wmax);
+                sayf("audio: ring %u/%u, underruns %u, overruns %u, ajuste %+.3f", aw - ar, ARING, a_under, a_over, a_ratio_adj);
+                sg = sb = sd = sw = wmax = ss = 0; t_loop = now_tb();
+            }
+            if (f % 600 == 599 || f == 1 || f == 1000 || f == 1500) {
+                say(rdx_summary(&rf, sb_, sizeof sb_));
+                rdg_stats(sb_, sizeof sb_);
+                say(sb_);
+            }
+        }
+        a_quit = 1;
+        sayf("fin: %u frames en %.1f s", f, ms_since(t_all) / 1000.0);
+    }
+    return 0;
+}

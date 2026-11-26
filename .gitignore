@@ -13,3 +13,4 @@ fs/
 *.rar
 *.pyc
 __pycache__/
+arcade/

@@ -1,0 +1,373 @@
+diff --git a/include/player.h b/include/player.h
+index e42191f..6802bf0 100644
+--- a/include/player.h
++++ b/include/player.h
+@@ -350,7 +350,7 @@ extern void efct24_set( PLAYER_WORK *w ) ;	/* Maki's effects set up */
+ #ifdef SHL36_EF_SET_NEW
+ extern PLAYER_WORK *pls24_set( PLAYER_WORK *w, Uint8 type ) ;	/* an effect of hers */
+ #else
+-extern void pls24_set( PLAYER_WORK *w, int type ) ;
++extern PLAYER_WORK *pls24_set( PLAYER_WORK *w, int type ) ;	/* wasm: the same call, with its real return (wasm checks signatures) */
+ #endif
+ extern void shl37_ef_init( PLAYER_WORK *w ) ;	/* Kyosuke's effects set up */
+ extern PLAYER_WORK *pls25_set( PLAYER_WORK *w, Uint8 type, Uint8 no ) ;	/* an effect of Kyosuke's */
+diff --git a/include/work.h b/include/work.h
+index 4b52cd6..0121318 100644
+--- a/include/work.h
++++ b/include/work.h
+@@ -221,7 +221,13 @@ extern Sint8 dbg_flag[56] ;	/* the debug switches, row * 4 + column */
+ extern Uint8 unk_0C25973A[0x2a] ;
+ 
+ /* the system font's texture and the system sprites', in memory past the program */
++#ifdef CVS2_WASM
++/* wasm has no absolute symbols: the two fixed buffers are their RAM addresses */
++#define sys_spr_thd ((NLthd *)RAM_ADRS( 0x0c488800 ))
++#define sys_font_thd ((NLthd *)RAM_ADRS( 0x0c48a180 ))
++#else
+ extern NLthd sys_spr_thd[] ;
+ extern NLthd sys_font_thd[] ;
++#endif
+ 
+ #endif
+diff --git a/ports/CMakeLists.txt b/ports/CMakeLists.txt
+index d7006c3..05c0256 100644
+--- a/ports/CMakeLists.txt
++++ b/ports/CMakeLists.txt
+@@ -129,6 +129,16 @@ set(GAME_OPTIONS
+     -fno-toplevel-reorder -fno-zero-initialized-in-bss
+     # every routine kept, in its place: the image's tables point at statics (port/tools/gen_host.py)
+     -fkeep-static-functions -fno-inline-functions-called-once)
++if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
++    add_compile_definitions(CVS2_WASM)
++endif()
++if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
++    # gcc-only flags; clang keeps source order and the routines the tables use
++    list(REMOVE_ITEM GAME_OPTIONS -fno-toplevel-reorder -fkeep-static-functions -fno-inline-functions-called-once
++         -fno-zero-initialized-in-bss)
++    list(APPEND GAME_OPTIONS -Wno-incompatible-function-pointer-types -Wno-int-conversion -Wno-implicit-function-declaration
++         -Wno-implicit-int -Wno-deprecated-non-prototype -Wno-error)
++endif()
+ # floats in single precision, as the SH-4's: x87's wider ones round differently
+ set(HOST_FLOAT)
+ if(WIN32 OR CMAKE_SYSTEM_PROCESSOR MATCHES "x86|i686|AMD64|i386")
+@@ -254,6 +264,10 @@ if(PSP)
+     list(FIND NAOMI_SOURCES ${PORT}/snd/s3l.c at)
+     list(INSERT NAOMI_SOURCES ${at} ${PORT}/psp/snd_lines_end.c)
+ endif()
++if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
++    # F1: no sound yet (snd_drv.c's setjmp needs wasm exception handling); its calls become host stubs
++    list(FILTER NAOMI_SOURCES EXCLUDE REGEX "/snd/")
++endif()
+ if(CVS2_CHECK)
+     list(APPEND NAOMI_SOURCES ${PORT}/naomi/host_check.c)
+ endif()
+@@ -324,6 +338,8 @@ else()
+         set(SYS_SOURCES ${PORT}/sys/coro_arm.c ${PORT}/sys/divzero_arm.c)
+     elseif(LINUX_X86)
+         set(SYS_SOURCES ${PORT}/sys/coro_i386.c ${PORT}/sys/divzero_i386.c)
++    elseif(CMAKE_SYSTEM_NAME STREQUAL "WASI")
++        set(SYS_SOURCES ${PORT}/sys/coro_wasm.c ${PORT}/sys/divzero_wasm.c)
+     else()
+         message(FATAL_ERROR "port/sys has coroutines and division by zero for Windows (x86), x86 Linux and 32-bit ARM only")
+     endif()
+@@ -406,6 +422,8 @@ elseif(CVS2_SDL3 AND NOT NINTENDO_3DS)
+     target_link_libraries(cvs2_port PRIVATE SDL3::SDL3)
+ elseif(CVS2_MISTER)
+     target_link_libraries(cvs2_port PRIVATE pthread)
++elseif(CMAKE_SYSTEM_NAME STREQUAL "WASI")
++    target_compile_definitions(cvs2_port PRIVATE CVS2_WASM)
+ elseif(NOT NINTENDO_3DS)
+     find_package(SDL2 REQUIRED)
+     set(SDL_LIBS SDL2::SDL2main SDL2::SDL2)
+@@ -455,6 +473,10 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+     set(UNDERSCORE --underscore)
+     set(SYM_PREFIX _)
+ endif()
++set(WASM_GEN)
++if(CMAKE_SYSTEM_NAME STREQUAL "WASI")
++    set(WASM_GEN --wasm)
++endif()
+ function(cvs2_program NAME)
+     cmake_parse_arguments(P "TEST" "PROGRAM;SUB;SYMBOLS;POINTERS;TABLE;OTHER;TEAM"
+                           "SOURCES;DEFINITIONS;OPTIONS;INCLUDES;HOST;LOCAL;BSS"
+@@ -579,7 +601,7 @@ function(cvs2_program NAME)
+                 @${OUT}/game_list.txt @${OUT}/host_list.txt --program=${P_PROGRAM} --prefix=${NAME}
+                 --ram-base=${CVS2_RAM_BASE} --pointers=${POINTERS}/${P_POINTERS} --sources=${OUT}/sources.txt
+                 ${PLACES}
+-                ${UNDERSCORE}
++                ${UNDERSCORE} ${WASM_GEN}
+         DEPENDS ${NAME}_game ${P_HOST} $<TARGET_OBJECTS:${NAME}_game> ${HOST_OBJECTS} ${PORT}/tools/gen_host.py
+                 ${PORT}/data/stub_values.tsv ${GAME}/${P_SYMBOLS} ${GAME}/${P_SUB} ${POINTERS}/${P_POINTERS}
+                 ${OUT}/game_list.txt ${OUT}/host_list.txt ${PLACES_FILE}
+diff --git a/ports/port/data/stub_values.tsv b/ports/port/data/stub_values.tsv
+index 1fa00c9..352007f 100644
+--- a/ports/port/data/stub_values.tsv
++++ b/ports/port/data/stub_values.tsv
+@@ -8,3 +8,5 @@ buMakeBackupFileImage	the arcade's VMS card, as above
+ buMountDisk	the arcade's VMS card, as above
+ buSaveFile	the arcade's VMS card, as above
+ buUnmount	the arcade's VMS card, as above
++nlsndPackLoad	F1 wasm: no sound; 0 is its no-error return (snd_nl.c with sound off)
++nlsndGetPackInfo	F1 wasm: no sound; the volume read with the driver not inited is 0 (snd_nl.c)
+diff --git a/ports/port/naomi/naomi_board.c b/ports/port/naomi/naomi_board.c
+index e4f5fd9..8d8b898 100644
+--- a/ports/port/naomi/naomi_board.c
++++ b/ports/port/naomi/naomi_board.c
+@@ -143,6 +143,8 @@ int naomi_map_ram(void) {
+         VirtualAlloc((void*)(uintptr_t)SH4_RAM_BASE, SH4_RAM_SIZE, MEM_RESERVE, PAGE_NOACCESS);
+     }
+     return p == (void*)(uintptr_t)NAOMI_RAM_BASE;
++#elif defined(CVS2_WASM)
++    return 1;       /* the RAM is a part of the module's memory, kept clear by the link's --global-base */
+ #elif defined(__3DS__)
+     extern int ctr_ram_mapped;      /* mapped before libctru's heaps (port/ctr/main_3ds.c) */
+     return ctr_ram_mapped;
+@@ -362,10 +364,11 @@ void nlWaitVSync(void) {
+ void nlInitInterrupt(void) {
+ }
+ 
+-void nlSetIntrFunction(int no, INTR_FUNC f) {
++int nlSetIntrFunction(int no, INTR_FUNC f) {
+     if (no >= 0 && no < 8) {
+         intr[no] = f;
+     }
++    return 0;
+ }
+ 
+ /* Shinobi's timer, in microseconds: it follows the frames and moves on a little each read, so a run
+@@ -445,7 +448,7 @@ static int trace_rom(void) {
+ }
+ 
+ /* the DIMM board serves the image as a cartridge's ROM */
+-int nlaReadROMDMA(uint32_t offset, char* dst, uint32_t size, int wait) {
++void nlaReadROMDMA(uint32_t offset, char* dst, uint32_t size, int wait) {
+     (void)wait;
+     if (trace_rom()) {
+         host_log("rom %08X -> %08X %X", offset, (uint32_t)(uintptr_t)dst, size);
+@@ -453,14 +456,14 @@ int nlaReadROMDMA(uint32_t offset, char* dst, uint32_t size, int wait) {
+     host_fills++;
+ #ifdef __3DS__
+     if (ctr_rom_dma(offset, dst, size)) {
+-        return 0;
++        return;
+     }
+ #endif
+     if (!naomi_rom_read(offset, dst, size)) {
+         host_log("image read past the end: %08X + %X", offset, size);
+-        return -1;
++        return;
+     }
+-    return 0;
++    return;
+ }
+ 
+ int nlaCheckWaitROMDMA(void) {
+diff --git a/ports/port/naomi/naomi_gd.c b/ports/port/naomi/naomi_gd.c
+index 638858c..8d04f09 100644
+--- a/ports/port/naomi/naomi_gd.c
++++ b/ports/port/naomi/naomi_gd.c
+@@ -685,6 +685,20 @@ static int rom_open(const char* path) {
+     FOUND f;
+     const char* missing;
+     naomi_rom_close();
++#ifdef CVS2_WASM
++    /* the embedder serves the decrypted image: no folder to look in */
++    (void)f; (void)missing;
++    if (reader != NULL && reader->open(path)) {
++        extern uint32_t host_rom_size(void);
++        use_reader = 1;
++        if ((image_size = host_rom_size()) == 0 || !make_blocks()) {
++            naomi_rom_close();
++            return 0;
++        }
++        return 1;
++    }
++    return 0;
++#endif
+     if ((missing = find(path, host_arcade.version, &f)) != NULL) {
+         host_log("image: no %s in %s", missing, path);
+         return 0;
+diff --git a/ports/port/nl/nl_sys.c b/ports/port/nl/nl_sys.c
+index fcc925e..b95953e 100644
+--- a/ports/port/nl/nl_sys.c
++++ b/ports/port/nl/nl_sys.c
+@@ -31,7 +31,7 @@ void nlObjPutSetFadeColor(float r, float g, float b) {
+ void nlSetWindowSize(float left, float top, float width, float height);
+ 
+ /* the window is the whole screen, for nlproj.c's screen matrix */
+-void nlInitLibrary(void) {
++void nlInitLibrary(int tvmode, int fbmode, int vwait) {
+     nlSetWindowSize(0.0f, 0.0f, 640.0f, 480.0f);
+ }
+ 
+diff --git a/ports/port/render/rd_sys.h b/ports/port/render/rd_sys.h
+index c6978cd..0187381 100644
+--- a/ports/port/render/rd_sys.h
++++ b/ports/port/render/rd_sys.h
+@@ -6,7 +6,7 @@
+ #ifndef RD_SYS_H
+ #define RD_SYS_H
+ 
+-#if defined(__3DS__) || defined(__PSP__)
++#if defined(__3DS__) || defined(__PSP__) || defined(CVS2_WASM)
+ /* the 3DS draws with its GPU (port/ctr); rd_soft runs there on the one thread, for checks (CTR_SOFT), and on the
+    PSP's one CPU */
+ #include <time.h>
+diff --git a/ports/port/tools/gen_host.py b/ports/port/tools/gen_host.py
+index b233f3c..2233123 100644
+--- a/ports/port/tools/gen_host.py
++++ b/ports/port/tools/gen_host.py
+@@ -407,14 +407,27 @@ def main():
+ 
+     c = [f"/* generated by port/tools/gen_host.py: the address words in the {prog.name} program's data that point at",
+          "   what the host defines itself */", '#include "naomi_host.h"', ""]
++    # wasm: a static routine is not a data symbol; its address is a table index, taken as a function's
++    funcs_g = set()
++    if "--wasm" in sys.argv:
++        locs = read_locals(game_lines, underscore)
++        for (o, l), g in made.items():
++            if any(k in "tT" and nm == l for k, nm in locs.get(o, [])):
++                funcs_g.add(g)
++    if "--wasm" in sys.argv:
++        funcs_g |= {n for n in extern if defined.get(n, "") in ("T", "t", "W")}
+     for n in sorted(extern):
+-        c.append(f"extern char {n}[];")
++        if n in funcs_g:
++            c.append(f"extern void {n}(void);")
++        else:
++            c.append(f"extern char {n}[];")
+     c += ["", "const HOST_RELOC host_reloc[] = {"]
+     for at, t, toff in sorted(relocs, key=lambda r: r[0]):
+         if t is None:
+             c.append(f"    {{ (char *){at:#010x}, (char *){toff:#010x} }},")
+         else:
+-            c.append(f"    {{ (char *){at:#010x}, {t} + {toff:#x} }},")
++            c.append(f"    {{ (char *){at:#010x}, (char *){t} + {toff:#x} }}," if t in funcs_g else
++                     f"    {{ (char *){at:#010x}, {t} + {toff:#x} }},")
+     c += ["    { 0, 0 }", "};", "", "const HOST_PLACE host_place[] = {"]
+     for a, g in sorted(places):
+         c.append(f"    {{ {a:#010x}u, {g} }},")
+@@ -433,6 +446,8 @@ def main():
+     s = ["/* generated by port/tools/gen_host.py: library routines the port does not implement yet */",
+          '#include "naomi_host.h"', ""]
+     for n in funcs:
++        if "--wasm" in sys.argv:
++            continue       # wasm: stays an import, with the call sites' own signature; the embedder stubs it
+         s.append(f"int {n}( void ) {{ host_stub( \"{n}\" ) ; return 0 ; }}")
+     (out / "host_stubs.c").write_text("\n".join(s) + "\n", newline="\n")
+ 
+diff --git a/src/hit.c b/src/hit.c
+index 45a337f..6e4575b 100644
+--- a/src/hit.c
++++ b/src/hit.c
+@@ -8,7 +8,7 @@
+ extern Sint8 dbg_flag_ck( Sint8 col, Sint8 row ) ;
+ extern Sint8 gp_g_timer[] ;
+ extern const Sint16 pl_stun_reset_tbl[] ;
+-extern void jd_ef_set( PLAYER_WORK *w ) ;	/* jd_ef.c's, called without its place */
++extern void jd_ef_set( PLAYER_WORK *w, Sint16 x, Sint16 y ) ;	/* jd_ef.c's, called without its place */
+ extern const Uint8 dm_pow_tbl[] ;	/* the damage of an attack, by its unk_08 and the attacker's cpu_level */
+ 
+ /* the frames the attacker and the fighter hit stop for, by the attack's unk_10 */
+@@ -2327,7 +2327,7 @@ void jd_set( PLAYER_WORK *w, PLAYER_WORK *at_w, Uint8 no, HIT_DATA *hd )
+ 	y2 = w->hit_dm_y ;
+ 	w->hit_mark_x = x1 ;
+ 	w->hit_mark_y = ( y1 - y2 ) / 2 + y2 ;
+-	jd_ef_set( w ) ;
++	jd_ef_set( w, 0, 0 ) ;
+ }
+ 
+ /*==============================================================*/
+diff --git a/src/lib/libnaomi/nlproj.c b/src/lib/libnaomi/nlproj.c
+index 64211c7..d2a229f 100644
+--- a/src/lib/libnaomi/nlproj.c
++++ b/src/lib/libnaomi/nlproj.c
+@@ -44,11 +44,11 @@ extern void nl_requset_PixelClipping( Float left, Float top, Float width, Float
+ 
+ extern void nlMultiMatrix( NLMATRIX *m );
+ extern void nlMultiPushedMatrix( void );
+-extern void nlPushMatrix( NLMATRIX *m );
+-extern void nlPopMatrix( Sint32 n );
+-extern void nlDecMatrixPtr( Sint32 n );
+-extern void nlGetMatrix( NLMATRIX *m );
+-extern void nlGetMatrix8( NLMATRIX *m );
++extern int nlPushMatrix( NLMATRIX *m );
++extern int nlPopMatrix( Sint32 n );
++extern int nlDecMatrixPtr( Sint32 n );
++extern int nlGetMatrix( NLMATRIX *m );
++extern int nlGetMatrix8( NLMATRIX *m );
+ extern void nlLoadMatrix( NLMATRIX *m );
+ extern void nlLoadMatrix8( NLMATRIX *m );
+ extern void nlMultiMatrix8( NLMATRIX *m );
+@@ -177,7 +177,7 @@ void nlMakeModelProjectMatrix( void )
+ 	nlPopMatrix( 1 );
+ }
+ 
+-void nlMakeModelViewProjectMatrix( void )
++void nlMakeModelViewProjectMatrix( Float width, Float height )
+ {
+ 	nlPushMatrix( nlMatrixStack[3].matrix );
+ 	nlMultiMatrix( nlMatrixStack[2].matrix );
+diff --git a/src/system.c b/src/system.c
+index 2f666e5..83b280e 100644
+--- a/src/system.c
++++ b/src/system.c
+@@ -1841,7 +1841,7 @@ void sys_data_load( void )
+ 	skip = conf_country ? 1 : 2 ;
+ 	for( i = 0 ; i < 369 ; i ++, ram ++ ){
+ 		if( *ram ){
+-			if( !( *ram & skip ) ) file_load( i, ( void * )( *ram & 0x0ffffffc ), 2 ) ;
++			if( !( *ram & skip ) ) file_load( i, ( void * )RAM_ADRS( *ram & 0x0ffffffc ), 2 ) ;
+ 		}
+ 	}
+ 	rom_dma_flag = 0 ;
+@@ -2258,7 +2258,7 @@ Uint32 file_load( Sint32 no, void *adrs, Sint32 a )
+ 	rom_dma_flag = 1 ;
+ 	file = &stream_tbl[no] ;
+ 	if( file_ram_tbl[0] && a != 2 ){
+-		memcpy( adrs, ( void * )( file_ram_tbl[0] & 0x0ffffffc ), file->size ) ;
++		memcpy( adrs, ( void * )RAM_ADRS( file_ram_tbl[0] & 0x0ffffffc ), file->size ) ;
+ 		if( a ) cache_purge( adrs, file->size ) ;
+ 		rom_dma_flag = 0 ;
+ 		return file->size ;
+@@ -2325,15 +2325,15 @@ static void load_speed_set( void )
+ 	time = 0 ;
+ 	for( i = 0 ; i < 8 ; i ++ ){
+ 		nlSysMetricsCpuPowerStart() ;
+-		cache_inv( ( void * )0x0c500000, 0x1000 ) ;
+-		nlaReadROMDMA( 0x1000000, ( char * )0x0c500000, 0x1000, 0 ) ;
++		cache_inv( ( void * )RAM_ADRS( 0x0c500000 ), 0x1000 ) ;
++		nlaReadROMDMA( 0x1000000, ( char * )RAM_ADRS( 0x0c500000 ), 0x1000, 0 ) ;
+ 		time += nlSysMetricsCpuPowerGet() ;
+ 	}
+ 	ld_ctrl.rom_speed = time / 8 ;
+ 	time = 0 ;
+ 	for( i = 0 ; i < 8 ; i ++ ){
+ 		nlSysMetricsCpuPowerStart() ;
+-		memcpy( ( void * )0x0c500000, ( void * )0x0c502000, 0x2000 ) ;
++		memcpy( ( void * )RAM_ADRS( 0x0c500000 ), ( void * )RAM_ADRS( 0x0c502000 ), 0x2000 ) ;
+ 		time += nlSysMetricsCpuPowerGet() ;
+ 	}
+ 	ld_ctrl.ram_speed = time / 8 ;
+@@ -2459,7 +2459,7 @@ void load_main( void )
+ 				end = 0 ;
+ 			}
+ 			dst = req->adrs + ld->done ;
+-			memcpy( dst, ( Uint8 * )( *ram & 0x0ffffffc ) + ld->done, size ) ;
++			memcpy( dst, ( Uint8 * )RAM_ADRS( *ram & 0x0ffffffc ) + ld->done, size ) ;
+ 			ld->done += size ;
+ 		} else {
+ 			time = 15000 - nlSysMetricsCpuPowerGet() ;
+diff --git a/src/vms.c b/src/vms.c
+index 6d07387..15cb342 100644
+--- a/src/vms.c
++++ b/src/vms.c
+@@ -1527,7 +1527,7 @@ int size ;
+ 	memset( &head, 0, sizeof( head ) ) ;
+ 	strcpy( head.vms_name, vms_name_tbl[no] ) ;
+ 	strcpy( head.comment, vms_comment_tbl[no] ) ;
+-	strcpy( head.pal, vms_pal_tbl[no], 16 ) ;	/* given memcpy's length: the colours stop at a 0 */
++	strcpy( head.pal, vms_pal_tbl[no] ) ;	/* given memcpy's length: the colours stop at a 0 */
+ 	if( !data ){
+ #ifdef TARGET_DC
+ 		switch( no ){

@@ -1,0 +1,68 @@
+/*
+ * rdx.h  The RSX back end's CPU half: reads the game's frame (rd.h's RD_FRAME, in the wasm module's memory) and makes
+ * what the GPU draws: vertices, batches, textures. Portable C so that it runs on the PC too (a null GPU) and its
+ * numbers can be checked there.
+ */
+#ifndef RDX_H
+#define RDX_H
+#include <stdint.h>
+
+/* the words cvs2_rd_layout (wasm_host.c) fills: where things are in the wasm module's memory */
+enum {
+    L_FRAME, L_F_TRIS, L_F_NTRIS, L_F_STATES, L_F_NSTATES, L_F_BG, L_STATE_SIZE, L_TRI_SIZE, L_TRI_V,
+    L_S_TEX, L_S_PALETTE, L_T_WIDTH, L_T_HEIGHT, L_T_FORMAT, L_T_TEXELS, L_T_SERIAL, L_T_LEVELS,
+    L_PALETTE, L_FOG, L_RD_FRAME_PTR, L_WORDS
+};
+
+/* a vertex as the vertex program takes it: clip position (x, y, z, w), texture coordinates, base and offset colours */
+typedef struct { float x, y, z, w, u, v, pad0, pad1, r, g, b, a, or_, og, ob, oa, fr, fg, fb, ff; } RDX_VERT;   /* 80 bytes: ff the fog factor */
+
+/* what one batch needs of the pipeline */
+typedef struct {
+    uint32_t first, count;      /* vertices */
+    uint8_t list, shading, has_tex, tex_alpha;
+    uint8_t depth_func, zwrite, blend, src, dst;
+    uint8_t bilinear, wrap_u, wrap_v, punch;     /* wrap: 0 repeat, 1 mirror, 2 clamp */
+    uint8_t fog, offset, origin, pad;
+    int tex;                    /* index into the texture table, -1 none */
+} RDX_BATCH;
+
+typedef struct {
+    int w, h;
+    uint32_t* texels;           /* ARGB, host memory (or the GPU's, when the allocator gives that) */
+    uint32_t gpu_off;           /* the allocator's offset for it */
+    uint32_t gen;               /* the arena generation it was made in */
+    int arena;
+} RDX_TEX;
+
+typedef struct {
+    uint32_t frames, tris_in[3], tris_out, dropped_cull, dropped_z, dropped_pool;
+    uint32_t batches, verts, tex_new, tex_hit, tex_fail, states_fog, tris_fog, tris_offset, tris_flat;
+    uint32_t flat_layers;
+    float zlo, zhi, fog_tmax, fog_density;
+    uint32_t fog_color;
+    uint32_t fmt_count[8];
+} RDX_STATS;
+
+typedef struct {
+    RDX_VERT* verts; uint32_t nverts, maxverts;
+    RDX_BATCH* batches; uint32_t nbatches, maxbatches;
+    RDX_TEX* tex; int ntex;
+    uint32_t bg_color;          /* ARGB; the frame's background */
+    int bg_plane;               /* 1: not a flat colour */
+    RDX_VERT bgv[6];
+    RDX_STATS st;
+} RDX_FRAME;
+
+typedef struct {
+    /* the texture arenas (by frame parity): memory for n bytes, 0 when full; the arena is flushed when it is next
+       asked for at the start of its frame */
+    void* (*alloc)(int arena, size_t bytes, uint32_t* off);
+    void (*flush)(int arena);
+} RDX_HOST;
+
+int rdx_init(const RDX_HOST* host, const uint32_t* layout);
+/* mem: the wasm module's linear memory (little-endian) */
+void rdx_build(const uint8_t* mem, RDX_FRAME* out, int arena);
+const char* rdx_summary(const RDX_FRAME* f, char* buf, int n);
+#endif

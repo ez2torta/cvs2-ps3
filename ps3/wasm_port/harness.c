@@ -1,0 +1,467 @@
+/*
+ * harness.c  Runs cvs2.wasm (through wasm2c) headless: the game's image for the ROM, a script of presses, frames
+ * saved raw. The coroutines the game keeps are ucontext's, each with a slice of the wasm shadow stack of its own.
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <time.h>
+#include <setjmp.h>
+#ifdef __PPU__
+#include <setjmp.h>
+#include <sys/thread.h>
+#include <sys/sem.h>
+#include <sys/process.h>
+#include <sys/systime.h>
+#else
+#include <ucontext.h>
+#include <execinfo.h>
+#endif
+
+#include "cvs2.h"
+#include "rdx.h"
+
+struct w2c_env { int unused; };
+struct w2c_wasi__snapshot__preview1 { int unused; };
+
+static w2c_cvs2 inst;
+static struct w2c_env env_i;
+static struct w2c_wasi__snapshot__preview1 wasi_i;
+static FILE* rom;
+static uint32_t rom_size;
+static uint64_t rom_reads;
+
+#define MEM (inst.w2c_memory.data)
+
+/* ---- coroutines ---- */
+#ifdef __PPU__
+/* a coroutine is a PPU thread that waits on a semaphore of its own: one runs at a time */
+typedef struct coro {
+    sys_ppu_thread_t th;
+    sys_sem_t sem;
+    uint32_t wbase, wsize, wsp;
+    uint32_t fn, arg;
+    int started, restart, dead;
+    jmp_buf home;
+} coro;
+#define MAXC 64
+static coro* tab[MAXC];
+static coro main_coro;
+static coro* cur = &main_coro;
+#define CSTACK (1u << 20)
+
+static uint32_t id_of(coro* c) {
+    int i;
+    for (i = 0; i < MAXC; i++) if (tab[i] == c) return i + 1;
+    for (i = 0; i < MAXC; i++) if (tab[i] == NULL) { tab[i] = c; return i + 1; }
+    fprintf(stderr, "too many coroutines\n"); exit(1);
+}
+static coro* of_id(uint32_t id) { return tab[id - 1]; }
+
+static void thread_main(void* p) {
+    coro* c = p;
+    sysSemWait(c->sem, 0);              /* until the first switch to it */
+    if (c->dead) sysThreadExit(0);
+    setjmp(c->home);
+    c->restart = 0;
+    w2c_cvs2_coro_entry(&inst, c->fn, c->arg);
+    fprintf(stderr, "a coroutine returned\n");
+    exit(1);
+}
+static void create_thread(coro* c) {
+    sys_sem_attr_t at;
+    memset(&at, 0, sizeof at);
+    at.attr_protocol = SYS_SEM_ATTR_PROTOCOL;
+    at.attr_pshared = SYS_SEM_ATTR_PSHARED;
+    sysSemCreate(&c->sem, &at, 0, 1);
+    if (sysThreadCreate(&c->th, thread_main, c, 1000, CSTACK, THREAD_JOINABLE, "coro") != 0) {
+        fprintf(stderr, "thread create failed\n"); exit(1);
+    }
+}
+u32 w2c_env_coro_self(struct w2c_env* i) { (void)i; return id_of(cur); }
+u32 w2c_env_coro_create(struct w2c_env* i, u32 fn, u32 arg, u32 stack) {
+    coro* c = calloc(1, sizeof *c);
+    (void)i;
+    c->wsize = stack ? stack : 65536;
+    c->wbase = w2c_cvs2_malloc(&inst, c->wsize);
+    c->wsp = c->wbase + c->wsize;
+    c->fn = fn, c->arg = arg;
+    create_thread(c);
+    return id_of(c);
+}
+void w2c_env_coro_restart(struct w2c_env* i, u32 id, u32 fn, u32 arg) {
+    coro* c = of_id(id);
+    (void)i;
+    c->fn = fn, c->arg = arg;
+    c->wsp = c->wbase + c->wsize;
+    c->restart = 1;                     /* seen when it is next switched to, if it already ran */
+}
+void w2c_env_coro_delete(struct w2c_env* i, u32 id) {
+    coro* c = of_id(id);
+    (void)i;
+    tab[id - 1] = NULL;
+    c->dead = 1;
+    sysSemPost(c->sem, 1);
+    sysThreadJoin(c->th, NULL);
+    sysSemDestroy(c->sem);
+    w2c_cvs2_free(&inst, c->wbase);
+    free(c);
+}
+void w2c_env_coro_switch(struct w2c_env* i, u32 id) {
+    coro* to = of_id(id), *from = cur;
+    (void)i;
+    from->wsp = inst.w2c_0x5F_stack_pointer;
+    inst.w2c_0x5F_stack_pointer = to->wsp;
+    cur = to;
+    from->started = 1;
+    sysSemPost(to->sem, 1);
+    sysSemWait(from->sem, 0);
+    /* resumed: it is `from` again */
+    if (from->dead) sysThreadExit(0);
+    if (from->restart && from != &main_coro) longjmp(from->home, 1);
+}
+#else
+typedef struct coro {
+    ucontext_t ctx;
+    void* cstack;
+    uint32_t wbase, wsize, wsp;     /* the wasm shadow stack: its low end, size, and the pointer when switched out */
+    uint32_t fn, arg;
+    int live;
+} coro;
+#define MAXC 64
+static coro* tab[MAXC];
+static coro main_coro;
+static coro* cur = &main_coro;
+#define CSTACK (8u << 20)
+
+static uint32_t id_of(coro* c) {
+    int i;
+    for (i = 0; i < MAXC; i++) if (tab[i] == c) return i + 1;
+    for (i = 0; i < MAXC; i++) if (tab[i] == NULL) { tab[i] = c; return i + 1; }
+    fprintf(stderr, "too many coroutines\n"); exit(1);
+}
+static coro* of_id(uint32_t id) { return tab[id - 1]; }
+
+static void trampoline(void) {
+    coro* c = cur;
+    w2c_cvs2_coro_entry(&inst, c->fn, c->arg);
+    fprintf(stderr, "a coroutine returned\n");
+    exit(1);
+}
+static void prepare(coro* c) {
+    getcontext(&c->ctx);
+    c->ctx.uc_stack.ss_sp = c->cstack;
+    c->ctx.uc_stack.ss_size = CSTACK;
+    c->ctx.uc_link = NULL;
+    makecontext(&c->ctx, trampoline, 0);
+    c->wsp = c->wbase + c->wsize;
+}
+u32 w2c_env_coro_self(struct w2c_env* i) {
+    (void)i;
+    return id_of(cur);
+}
+u32 w2c_env_coro_create(struct w2c_env* i, u32 fn, u32 arg, u32 stack) {
+    coro* c = calloc(1, sizeof *c);
+    (void)i;
+    c->cstack = malloc(CSTACK);
+    c->wsize = stack ? stack : 65536;
+    c->wbase = w2c_cvs2_malloc(&inst, c->wsize);
+    c->fn = fn, c->arg = arg;
+    prepare(c);
+    return id_of(c);
+}
+void w2c_env_coro_restart(struct w2c_env* i, u32 id, u32 fn, u32 arg) {
+    coro* c = of_id(id);
+    (void)i;
+    c->fn = fn, c->arg = arg;
+    prepare(c);
+}
+void w2c_env_coro_delete(struct w2c_env* i, u32 id) {
+    coro* c = of_id(id);
+    (void)i;
+    tab[id - 1] = NULL;
+    w2c_cvs2_free(&inst, c->wbase);
+    free(c->cstack);
+    free(c);
+}
+void w2c_env_coro_switch(struct w2c_env* i, u32 id) {
+    coro* to = of_id(id), *from = cur;
+    (void)i;
+    from->wsp = inst.w2c_0x5F_stack_pointer;
+    inst.w2c_0x5F_stack_pointer = to->wsp;
+    cur = to;
+    swapcontext(&from->ctx, &to->ctx);
+}
+
+#endif
+
+/* ---- traps: say which, and where the wasm stack was ---- */
+void cvs2_trap(wasm_rt_trap_t code) {
+    fprintf(stderr, "TRAP %d (%s) sp=%u\n", (int)code, wasm_rt_strerror(code), inst.w2c_0x5F_stack_pointer);
+#ifndef __PPU__
+    { void* bt[40]; int n = backtrace(bt, 40); backtrace_symbols_fd(bt, n, 2); }
+#endif
+    abort();
+}
+
+/* ---- jump points: snd_drv.c's setjmp/longjmp, done here (the frames between are plain C) ---- */
+typedef struct { jmp_buf jb; int id; uint32_t sp; } tryf;
+static tryf tstack[16];
+static int tdepth;
+u32 w2c_env_host_try(struct w2c_env* i, u32 id, u32 fn, u32 arg) {
+    tryf* t = &tstack[tdepth++];
+    wasm_rt_funcref_t* e;
+    (void)i;
+    t->id = (int)id;
+    t->sp = inst.w2c_0x5F_stack_pointer;
+    if (setjmp(t->jb) == 0) {
+        e = &inst.w2c_0x5F_indirect_function_table.data[fn];
+        ((void (*)(void*, u32))e->func)(e->module_instance, arg);
+        tdepth--;
+        return 0;
+    }
+    inst.w2c_0x5F_stack_pointer = t->sp;
+    return 1;
+}
+void w2c_env_host_throw(struct w2c_env* i, u32 id) {
+    int k;
+    (void)i;
+    for (k = tdepth - 1; k >= 0; k--) {
+        if (tstack[k].id == (int)id) {
+            tdepth = k;
+            longjmp(tstack[k].jb, 1);
+        }
+    }
+    fprintf(stderr, "host_throw(%u) with no try\n", id);
+    abort();
+}
+
+/* ---- the host ---- */
+u32 w2c_env_host_rom_read(struct w2c_env* i, u32 offset, u32 dst, u32 size) {
+    (void)i;
+    rom_reads++;
+    if ((uint64_t)offset + size > rom_size) return 0;
+    if (dst + (uint64_t)size > inst.w2c_memory.size) return 0;
+    fseek(rom, offset, SEEK_SET);
+    return fread(MEM + dst, 1, size, rom) == size;
+}
+u32 w2c_env_host_rom_size(struct w2c_env* i) { (void)i; return rom_size; }
+u32 w2c_env_syRtcGetDate(struct w2c_env* i, u32 p) { (void)i; (void)p; return 0; }
+
+u32 w2c_wasi__snapshot__preview1_fd_write(struct w2c_wasi__snapshot__preview1* i, u32 fd, u32 iov, u32 n, u32 nw) {
+    u32 total = 0, k;
+    (void)i;
+    for (k = 0; k < n; k++) {
+        u32 p, l;
+        memcpy(&p, MEM + iov + 8 * k, 4);
+        memcpy(&l, MEM + iov + 8 * k + 4, 4);
+        fwrite(MEM + p, 1, l, fd == 1 ? stdout : stderr);
+        total += l;
+    }
+    memcpy(MEM + nw, &total, 4);
+    return 0;
+}
+void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1* i, u32 code) {
+    (void)i;
+    fprintf(stderr, "proc_exit(%u)\n", code);
+    exit((int)code);
+}
+u32 w2c_wasi__snapshot__preview1_clock_time_get(struct w2c_wasi__snapshot__preview1* i, u32 id, u64 prec, u32 out) {
+    uint64_t t = 0;
+    (void)i; (void)id; (void)prec;
+    memcpy(MEM + out, &t, 8);
+    return 0;
+}
+u32 w2c_wasi__snapshot__preview1_args_sizes_get(struct w2c_wasi__snapshot__preview1* i, u32 a, u32 b) {
+    uint32_t z = 0;
+    (void)i;
+    memcpy(MEM + a, &z, 4); memcpy(MEM + b, &z, 4);
+    return 0;
+}
+u32 w2c_wasi__snapshot__preview1_environ_sizes_get(struct w2c_wasi__snapshot__preview1* i, u32 a, u32 b) {
+    return w2c_wasi__snapshot__preview1_args_sizes_get(i, a, b);
+}
+
+/* ---- input script: CVS2_PRESS=n:key,... (the native build's own) ---- */
+static const struct { const char* name; uint32_t bit; } keys[] = {
+    { "start", 0x8000 }, { "service", 0x4000 }, { "up", 0x2000 }, { "down", 0x1000 }, { "left", 0x0800 },
+    { "right", 0x0400 }, { "b1", 0x0200 }, { "b2", 0x0100 }, { "b3", 0x0080 }, { "b4", 0x0040 }, { "b5", 0x0020 },
+    { "b6", 0x0010 },
+};
+static uint32_t pressed(int side, unsigned frame, int* coin) {
+    const char* p = getenv("CVS2_PRESS");
+    uint32_t bits = 0;
+    while (p != NULL && *p != 0) {
+        char name[16];
+        unsigned at;
+        if (sscanf(p, "%u:%15[a-z0-9]", &at, name) == 2) {
+            if (frame == at && strcmp(name, "coin") == 0) *coin = 1;
+            if (frame >= at && frame < at + 5) {
+                const char* key = side == 0 ? name : name[0] == 'p' && name[1] == '2' ? name + 2 : "";
+                size_t k;
+                for (k = 0; k < sizeof keys / sizeof keys[0]; k++) if (strcmp(key, keys[k].name) == 0) bits |= keys[k].bit;
+            }
+        }
+        p = strchr(p, ',');
+        p = p != NULL ? p + 1 : NULL;
+    }
+    return bits;
+}
+static int wanted(unsigned frame) {
+    const char* p = getenv("CVS2_SHOT");
+    while (p != NULL && *p != 0) {
+        if ((unsigned)atoi(p) == frame) return 1;
+        p = strchr(p, ',');
+        p = p != NULL ? p + 1 : NULL;
+    }
+    return 0;
+}
+
+#ifdef __PPU__
+#ifdef CVS2_APP
+#include "app_ps3.c"
+#else
+#define TB_HZ 79800000.0
+static FILE* logf;
+#define LOG(...) do { fprintf(stdout, __VA_ARGS__); if (logf) { fprintf(logf, __VA_ARGS__); fflush(logf); } } while (0)
+static uint64_t now_tb(void) { return __builtin_ppc_get_timebase(); }
+SYS_PROCESS_PARAM(1001, 0x100000)
+
+int main(void) {
+    static const char* roms[] = { "/dev_usb000/SNKGD_SL.BIN", "/dev_usb001/SNKGD_SL.BIN",
+        "/dev_hdd0/game/CVS2WG001/USRDIR/SNKGD_SL.BIN", "/dev_hdd0/tmp/SNKGD_SL.BIN", "/dev_hdd0/SNKGD_SL.BIN" };
+    unsigned frames = 3700, f, k;
+    double t_init, total = 0, mx = 0, blk = 0;
+    int coin = 0;
+    uint64_t t0;
+    static char press[512] = "1000:start";
+    for (k = 1500; k <= 2580; k += 120) { char b[32]; snprintf(b, sizeof b, ",%u:b1", k); strcat(press, b); }
+    setenv("CVS2_PRESS", press, 1);
+    logf = fopen("/dev_hdd0/tmp/cvs2_w2c.txt", "w");
+    LOG("cvs2 wasm2c on the PPU\n");
+    for (k = 0; k < sizeof roms / sizeof roms[0] && rom == NULL; k++) rom = fopen(roms[k], "rb");
+    if (rom == NULL) { LOG("SNKGD_SL.BIN not found (usb or /dev_hdd0/game/CVS2WG001/USRDIR)\n"); return 1; }
+    fseek(rom, 0, SEEK_END); rom_size = (uint32_t)ftell(rom);
+    {
+        sys_sem_attr_t at;
+        memset(&at, 0, sizeof at);
+        at.attr_protocol = SYS_SEM_ATTR_PROTOCOL;
+        at.attr_pshared = SYS_SEM_ATTR_PSHARED;
+        sysSemCreate(&main_coro.sem, &at, 0, 1);
+    }
+    t0 = now_tb();
+    wasm_rt_init();
+    wasm2c_cvs2_instantiate(&inst, &env_i, &wasi_i);
+    w2c_cvs2_0x5Finitialize(&inst);
+    main_coro.wsp = inst.w2c_0x5F_stack_pointer;
+    if (w2c_cvs2_cvs2_init(&inst) != 0) { LOG("cvs2_init failed\n"); return 2; }
+    t_init = (now_tb() - t0) / TB_HZ;
+    LOG("init %.2f s, rom %u bytes\n", t_init, rom_size);
+    {
+        double win = 0;
+        for (f = 0; f < frames; f++) {
+            uint64_t a;
+            double ms;
+            uint32_t p1 = pressed(0, f, &coin), p2 = pressed(1, f, &coin);
+            w2c_cvs2_cvs2_input(&inst, p1, p2, coin, 0);
+            a = now_tb();
+            w2c_cvs2_cvs2_frame(&inst, 0);
+            ms = (now_tb() - a) * 1000.0 / TB_HZ;
+            total += ms; win += ms;
+            if (ms > mx) mx = ms;
+            if (f % 300 == 299) { LOG("frames %u..%u: %.3f ms/frame avg (max so far %.2f)\n", f - 299, f, win / 300, mx); win = 0; }
+        }
+    }
+    LOG("done: %u frames, %.3f ms/frame avg, %.2f ms worst; rom reads %llu\n", frames, total / frames, mx, (unsigned long long)rom_reads);
+    (void)blk;
+    if (logf) fclose(logf);
+    return 0;
+}
+#endif
+#else
+void rdx_view(const RDX_FRAME* f, uint32_t* out);
+static FILE* wavf; static uint32_t wav_n;
+static const unsigned char wavh[44] = { 'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,1,0,2,0,0,0,0,0,0,0,0,0,4,0,16,0,'d','a','t','a',0,0,0,0 };
+static int use_rdx;
+static RDX_FRAME rdxf;
+static void* rdx_alloc(int arena, size_t bytes, uint32_t* off) { (void)arena; *off = 0; return malloc(bytes); }
+static void rdx_flush(int arena) { (void)arena; }
+static const RDX_HOST rdx_host = { rdx_alloc, rdx_flush };
+int main(int argc, char** argv) {
+    unsigned frames = argc > 2 ? (unsigned)atoi(argv[2]) : 100, f;
+    const char* rompath = argc > 1 ? argv[1] : "arcade/SNKGD_SL.BIN";
+    rom = fopen(rompath, "rb");
+    if (rom == NULL) { perror(rompath); return 1; }
+    fseek(rom, 0, SEEK_END); rom_size = (uint32_t)ftell(rom);
+    wasm_rt_init();
+    wasm2c_cvs2_instantiate(&inst, &env_i, &wasi_i);
+    main_coro.wsp = inst.w2c_0x5F_stack_pointer;
+    w2c_cvs2_0x5Finitialize(&inst);
+    main_coro.wsp = inst.w2c_0x5F_stack_pointer;
+    {
+        u32 r = w2c_cvs2_cvs2_init(&inst);
+        fprintf(stderr, "cvs2_init -> %d\n", (int)r);
+        if (r != 0) return 2;
+    }
+    if (getenv("CVS2_RDX")) {
+        u32 lp = w2c_cvs2_malloc(&inst, 4 * L_WORDS);
+        uint32_t lay[L_WORDS];
+        w2c_cvs2_cvs2_rd_layout(&inst, lp);
+        memcpy(lay, MEM + lp, sizeof lay);
+        use_rdx = 1;
+        rdx_init(&rdx_host, lay);
+    }
+    if (getenv("CVS2_WAV")) wavf = fopen(getenv("CVS2_WAV"), "wb"), fwrite(wavh, 1, 44, wavf);
+    for (f = 0; f < frames; f++) {
+        int coin = 0;
+        uint32_t p1 = pressed(0, f, &coin), p2 = pressed(1, f, &coin);
+        int shot = wanted(f);
+        w2c_cvs2_cvs2_input(&inst, p1, p2, coin, 0);
+        w2c_cvs2_cvs2_frame(&inst, shot | (use_rdx ? 2 : 0));
+        if (wavf) {
+            u32 n = w2c_cvs2_cvs2_snd_frame(&inst), p = w2c_cvs2_cvs2_snd_ptr(&inst);
+            if (p && n) { fwrite(MEM + p, 4, n, wavf); wav_n += n; }
+        }
+        if (use_rdx) {
+            char b[400];
+            rdx_build(MEM, &rdxf, (int)(f & 1));
+            if (f % 300 == 0 || shot) fprintf(stderr, "%s\n", rdx_summary(&rdxf, b, sizeof b));
+            if (shot && getenv("CVS2_RDXVIEW")) {
+                static uint32_t img[640 * 480];
+                char nm[64];
+                FILE* o;
+                rdx_view(&rdxf, img);
+                snprintf(nm, sizeof nm, "rdxview_%u.raw", f);
+                o = fopen(nm, "wb");
+                fwrite(img, 4, 640 * 480, o);
+                fclose(o);
+            }
+            w2c_cvs2_cvs2_rd_begin(&inst);
+        }
+        if (shot) {
+            char name[64];
+            u32 fb = w2c_cvs2_cvs2_fb(&inst);
+            uint64_t h = 1469598103934665603ull;
+            size_t k;
+            FILE* o;
+            snprintf(name, sizeof name, "wshot_%u.raw", f);
+            o = fopen(name, "wb");
+            fwrite(MEM + fb, 4, 640 * 480, o);
+            fclose(o);
+            for (k = 0; k < 640u * 480u * 4u; k++) h = (h ^ MEM[fb + k]) * 1099511628211ull;
+            fprintf(stderr, "frame %u hash %016llx\n", f, (unsigned long long)h);
+        }
+        if (f % 300 == 0) fprintf(stderr, "frame %u (rom reads %llu)\n", f, (unsigned long long)rom_reads);
+    }
+    if (wavf) {
+        uint32_t d = wav_n * 4, r = d + 36, sr = 44100, br = 44100 * 4;
+        fseek(wavf, 4, SEEK_SET); fwrite(&r, 4, 1, wavf);
+        fseek(wavf, 24, SEEK_SET); fwrite(&sr, 4, 1, wavf); fwrite(&br, 4, 1, wavf);
+        fseek(wavf, 40, SEEK_SET); fwrite(&d, 4, 1, wavf);
+        fclose(wavf);
+    }
+    return 0;
+}
+#endif
