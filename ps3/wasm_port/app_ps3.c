@@ -443,7 +443,7 @@ int main(void) {
                 sayf("frames %u: %.1f fps | juego %.2f ms | sonido %.2f | build %.2f | gpu-submit %.2f | espera flip %.2f (max %.1f)", f + 1,
                      120.0 * 1000.0 / el, sg / 120, ss / 120, sb / 120, sd / 120, sw / 120, wmax);
                 sayf("audio: ring %u/%u, underruns %u, overruns %u, ajuste %+.3f", aw - ar, ARING, a_under, a_over, a_ratio_adj);
-                { static uint64_t pr, pb; sayf("rom: %u lecturas, %.1f MB, %.1f ms (max %.1f ms)", (unsigned)(rom_reads - pr), (double)(rom_bytes - pb) / 1048576.0, rom_ms_acc, rom_ms_max); pr = rom_reads; pb = rom_bytes; rom_ms_acc = 0; rom_ms_max = 0; }
+                { static uint64_t pr, pb; sayf("rom: %u lecturas, %.1f MB, %.1f ms (max %.1f ms)", (unsigned)(rom_reads - pr), (double)(rom_bytes - pb) / 1048576.0, rom_ms_acc, rom_ms_max); pr = rom_reads; pb = rom_bytes; rom_ms_acc = 0; rom_ms_max = 0; if (sv_n) { sayf("guardado: %u escrituras, %.1f ms", (unsigned)sv_n, sv_ms); sv_n = 0; sv_ms = 0; } }
                 sg = sb = sd = sw = wmax = ss = 0; t_loop = now_tb();
             }
             if (f % 600 == 599 || f == 1 || f == 1000 || f == 1500) {

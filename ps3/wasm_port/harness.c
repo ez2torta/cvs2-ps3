@@ -37,7 +37,7 @@ static double rom_clock_ms(void) { unsigned long long t; __asm__ volatile("mftb 
 #else
 static double rom_clock_ms(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6; }
 #endif
-volatile uint64_t rom_bytes; volatile double rom_ms_acc, rom_ms_max;
+volatile uint32_t sv_n; volatile double sv_ms; volatile uint64_t rom_bytes; volatile double rom_ms_acc, rom_ms_max;
 /* trace counters, read by the heartbeat thread of the app (trace.txt) */
 volatile uint32_t tr_create, tr_restart, tr_switch, tr_last_to, tr_rom_off, tr_rom_size;
 
@@ -291,6 +291,7 @@ u32 w2c_env_host_save_write(struct w2c_env* i, u32 name, u32 p, u32 size) {
     FILE* f;
     int ok;
     (void)i;
+    double t0 = rom_clock_ms();
     snprintf(path, sizeof path, SAVEDIR "%s", (const char*)MEM + name);
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     f = fopen(tmp, "wb");
@@ -298,6 +299,7 @@ u32 w2c_env_host_save_write(struct w2c_env* i, u32 name, u32 p, u32 size) {
     ok = fwrite(MEM + p, 1, size, f) == size;
     ok = fclose(f) == 0 && ok;
     if (ok) { remove(path); rename(tmp, path); } else remove(tmp);
+    sv_n++; sv_ms += rom_clock_ms() - t0;
     return ok;
 }
 u32 w2c_env_host_rom_size(struct w2c_env* i) { (void)i; return rom_size; }
