@@ -367,8 +367,8 @@ int main(void) {
             {
                 /* remote trigger: an empty shot.txt in USRDIR makes 4 captures, 10 frames apart */
                 static int burst;
-                if (auto_last && f == auto_last + 300) { burst = 2; shot_lite = 1; auto_last = 0; sayf("captura automatica tras la parada (frame %u)", f); }
-                if (f % 30 == 15) { FILE* t = fopen(USR "shot.txt", "rb"); if (t) { fclose(t); remove(USR "shot.txt"); burst = 4; shot_lite = 0; say("captura remota pedida (shot.txt)"); } }
+                if (auto_last && f == auto_last + 300) { burst = 2; shot_lite = 1; shots_done = 0; auto_last = 0; sayf("captura automatica tras la parada (frame %u)", f); }
+                if (f % 30 == 15) { FILE* t = fopen(USR "shot.txt", "rb"); if (t) { fclose(t); remove(USR "shot.txt"); burst = 4; shot_lite = 0; shots_done = 0; say("captura remota pedida (shot.txt)"); } }
                 if (burst > 0 && f % 10 == 0) { shot = 1; burst--; }
             }
             {
