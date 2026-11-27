@@ -249,7 +249,8 @@ static void hb_run(void* arg) {
 }
 
 static int shots_done;
-static uint32_t auto_cool, auto_last;
+static uint32_t auto_cool, auto_last, slow_run;
+static int shot_lite;
 static uint32_t tfail_acc, tfail_logged;
 static void save_ppm(const char* name, const uint8_t* mem_or_null, const uint32_t* px, uint32_t w, uint32_t h, uint32_t pitch_words, int le_raw) {
     char path[160], hd[32];
@@ -362,12 +363,12 @@ int main(void) {
             if (autoplay && f < 3000) { int c2 = 0; p1 |= pressed(0, f, &c2); p2 |= pressed(1, f, &c2); coin |= c2; }
             if (pad_coin) { coin = 1; pad_coin = 0; }
             for (k = 0; k < sizeof shot_frames / sizeof shot_frames[0]; k++) if (shot_frames[k] == f) shot = 1;
-            if (pad_shot) { shot = 1; pad_shot = 0; }
+            if (pad_shot) { shot = 1; pad_shot = 0; shot_lite = 0; }
             {
                 /* remote trigger: an empty shot.txt in USRDIR makes 4 captures, 10 frames apart */
                 static int burst;
-                if (auto_last && f == auto_last + 300) { burst = 4; auto_last = 0; sayf("captura automatica tras la parada (frame %u)", f); }
-                if (f % 30 == 15) { FILE* t = fopen(USR "shot.txt", "rb"); if (t) { fclose(t); remove(USR "shot.txt"); burst = 4; say("captura remota pedida (shot.txt)"); } }
+                if (auto_last && f == auto_last + 300) { burst = 2; shot_lite = 1; auto_last = 0; sayf("captura automatica tras la parada (frame %u)", f); }
+                if (f % 30 == 15) { FILE* t = fopen(USR "shot.txt", "rb"); if (t) { fclose(t); remove(USR "shot.txt"); burst = 4; shot_lite = 0; say("captura remota pedida (shot.txt)"); } }
                 if (burst > 0 && f % 10 == 0) { shot = 1; burst--; }
             }
             {
@@ -396,9 +397,9 @@ int main(void) {
             tg = now_tb();
             w2c_cvs2_cvs2_frame(&inst, 2 | shot);
             { double gm = ms_since(tg); sg += gm;
-              /* a long game frame (a stage load that stalls): capture 5 s after it ends, at most once per 3000 frames */
-              if (gm > 100.0 && f > auto_cool) { auto_cool = f + 3000; auto_last = f; say("parada larga del juego: capturas automaticas en el frame +"); }
-              if (gm > 100.0 && f <= auto_cool && f > auto_last) auto_last = f; }
+              /* a stage load that stalls: 30 game frames in a row over 100 ms; capture 5 s after it ends, once per 3000 frames */
+              if (gm > 100.0) { slow_run++; if (slow_run >= 30 && f > auto_cool) { auto_cool = f + 3000; say("parada larga del juego (30 frames seguidos)"); } if (slow_run >= 30) auto_last = f; }
+              else slow_run = 0; }
             {
                 uint64_t ts = now_tb();
                 u32 n = w2c_cvs2_cvs2_snd_frame(&inst), p = w2c_cvs2_cvs2_snd_ptr(&inst);
@@ -436,8 +437,10 @@ int main(void) {
                     char nm[48];
                     snprintf(nm, sizeof nm, "shot_%05d_d%u_rt.ppm", pending_shot, (unsigned)pend_dbg);
                     save_ppm(nm, NULL, rdg_rt(), 640, 480, 640, 0);
-                    snprintf(nm, sizeof nm, "shot_%05d_d%u_disp.ppm", pending_shot, (unsigned)pend_dbg);
-                    save_ppm(nm, NULL, fbuf[cur], dw, dh, dpitch / 4, 0);
+                    if (!shot_lite) {
+                        snprintf(nm, sizeof nm, "shot_%05d_d%u_disp.ppm", pending_shot, (unsigned)pend_dbg);
+                        save_ppm(nm, NULL, fbuf[cur], dw, dh, dpitch / 4, 0);
+                    }
                     sayf("captura %d guardada (soft, rt, disp)", pending_shot);
                     shots_done++;
                 }
