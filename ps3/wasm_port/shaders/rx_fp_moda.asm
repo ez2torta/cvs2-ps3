@@ -1,5 +1,7 @@
 !!FP2.0
 TEX R0, fragment.texcoord[0], texture[0], 2D;
-MAD R1, R0, fragment.texcoord[1], fragment.texcoord[2];
+MOV R2, fragment.texcoord[1];
+MOV R3, fragment.texcoord[2];
+MAD R1, R0, R2, R3;
 MOV result.color, R1;
 END
