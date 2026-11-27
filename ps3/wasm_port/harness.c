@@ -32,6 +32,7 @@ static struct w2c_wasi__snapshot__preview1 wasi_i;
 static FILE* rom;
 static uint32_t rom_size;
 static uint64_t rom_reads;
+volatile uint64_t rom_bytes; volatile double rom_ms_acc, rom_ms_max;
 /* trace counters, read by the heartbeat thread of the app (trace.txt) */
 volatile uint32_t tr_create, tr_restart, tr_switch, tr_last_to, tr_rom_off, tr_rom_size;
 
@@ -253,8 +254,16 @@ u32 w2c_env_host_rom_read(struct w2c_env* i, u32 offset, u32 dst, u32 size) {
 #endif
     if ((uint64_t)offset + size > rom_size) return 0;
     if (dst + (uint64_t)size > inst.w2c_memory.size) return 0;
-    fseek(rom, offset, SEEK_SET);
-    return fread(MEM + dst, 1, size, rom) == size;
+    {
+        struct timespec a, b; double ms; int ok;
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        fseek(rom, offset, SEEK_SET);
+        ok = fread(MEM + dst, 1, size, rom) == size;
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        ms = (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) / 1e6;
+        rom_bytes += size; rom_ms_acc += ms; if (ms > rom_ms_max) rom_ms_max = ms;
+        return ok;
+    }
 }
 /* the board's saves (eeprom.bin, backup.bin): files in the save folder, written through a temporary one */
 #ifdef CVS2_APP
