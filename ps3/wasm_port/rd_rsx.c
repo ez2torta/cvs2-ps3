@@ -9,6 +9,7 @@
 #include <malloc.h>
 #include <rsx/rsx.h>
 #include "rdx.h"
+#include <unistd.h>
 #include "rd_rsx.h"
 
 #include "rx_vp.h"
@@ -28,7 +29,7 @@ enum { P_FLAT, P_DEC, P_MOD, P_MODA, P_DECA, P_DA, P_DB, P_DC, P_DD, P_DE, NP };
 #define RT_H 480
 #define RT_PITCH (RT_W * 4)
 #define MAX_VERTS 140000u
-#define ARENA_BYTES (24u << 20)
+#define ARENA_BYTES (40u << 20)
 
 static gcmContextData* ctx;
 static uint32_t dw, dh, dpitch, ddoff;
@@ -74,7 +75,7 @@ static void* tex_alloc(int a, size_t bytes, uint32_t* off) {
     }
 }
 static uint32_t arena_peak;
-static void tex_flush(int a) { if (arena[a].pos > arena_peak) arena_peak = arena[a].pos; arena[a].pos = 0; flushes++; }
+static void tex_flush(int a) { { uint32_t n = 0; while (gcmGetFlipStatus() != 0 && n++ < 20000) usleep(200); } if (arena[a].pos > arena_peak) arena_peak = arena[a].pos; arena[a].pos = 0; flushes++; }
 static double now_ms(void) { return (double)__builtin_ppc_get_timebase() / 79800.0; }
 static const RDX_HOST rhost = { tex_alloc, tex_flush, now_ms };
 
@@ -94,6 +95,7 @@ int rdg_init(void* gcm_ctx, uint32_t w, uint32_t h, uint32_t pitch, const uint32
     for (i = 0; i < 2; i++) {
         vbuf[i] = alloc_rsx(128, MAX_VERTS * sizeof(RDX_VERT), &voff[i]);
         if (!vbuf[i]) { say("rdg: sin memoria para vertices"); return -1; }
+        if (i > 0) continue;            /* one texture arena that lives across frames */
         arena[i].size = ARENA_BYTES;
         while (arena[i].size >= (4u << 20) && !(arena[i].base = alloc_rsx(128, arena[i].size, &arena[i].off))) arena[i].size >>= 1;
         if (!arena[i].base) { say("rdg: sin memoria para texturas"); return -1; }

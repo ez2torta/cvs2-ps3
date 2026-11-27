@@ -279,7 +279,7 @@ static void save_ppm(const char* name, const uint8_t* mem_or_null, const uint32_
 int main(void) {
     static const char* roms[] = { "/dev_usb000/SNKGD_SL.BIN", "/dev_usb001/SNKGD_SL.BIN", USR "SNKGD_SL.BIN",
         "/dev_hdd0/tmp/SNKGD_SL.BIN", "/dev_hdd0/SNKGD_SL.BIN" };
-    static const unsigned shot_frames[] = { 3600 };
+    static const unsigned shot_frames[] = { 0xFFFFFFFFu };   /* no fixed captures: they froze the intro for a second */
     static char press[512] = "1000:start";
     static RDX_FRAME rf;
     unsigned f, k;

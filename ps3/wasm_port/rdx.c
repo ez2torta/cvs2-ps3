@@ -10,6 +10,7 @@ static inline double nowms(void) { return host.ms ? host.ms() : 0.0; }
 #define RDX_FOG 0   /* per-vertex fog: off while the shaders have none */
 static uint32_t lay[L_WORDS];
 static uint32_t arena_gen[2];
+static int need_reset;                 /* the texture arena filled up: emptied at the start of the next frame */
 
 static inline uint32_t rd32(const uint8_t* m, uint32_t a) {
     uint32_t v;
@@ -42,7 +43,7 @@ int rdx_init(const RDX_HOST* h, const uint32_t* layout) {
 
 /* ---- textures ---- */
 #define NHASH 8192
-typedef struct { uint32_t addr, serial, pal, key, gen; int arena; RDX_TEX t; int used; } TE;
+typedef struct { uint32_t addr, serial, pal, key, gen, tx; int arena; RDX_TEX t; int used; } TE;
 static TE hash_tab[NHASH];
 static RDX_TEX* texlist;
 static int ntexlist, maxtexlist;
@@ -58,6 +59,7 @@ static uint32_t pal_hash(const uint8_t* m, uint32_t pal, int n) {
 /* texture index in the frame's table, or -1 */
 static int texture(const uint8_t* m, uint32_t tex_addr, int palette, int tex_alpha, int arena, RDX_STATS* st) {
     int w = (int)rd32(m, tex_addr + lay[L_T_WIDTH]), h = (int)rd32(m, tex_addr + lay[L_T_HEIGHT]);
+    arena = 0;      /* one arena that lives across frames: a texture is kept while its serial and palette are the same */
     int fmt = (int)rd32(m, tex_addr + lay[L_T_FORMAT]);
     uint32_t texels = rd32(m, tex_addr + lay[L_T_TEXELS]), serial = rd32(m, tex_addr + lay[L_T_SERIAL]);
     int pal = fmt == 5 || fmt == 6;
@@ -72,14 +74,14 @@ static int texture(const uint8_t* m, uint32_t tex_addr, int palette, int tex_alp
     for (tries = 0; tries < 8; tries++) {
         TE* c = &hash_tab[(slot + tries) & (NHASH - 1)];
         if (c->used && c->addr == tex_addr && c->serial == serial && c->pal == ph && c->key == (uint32_t)(fmt * 3 + tex_alpha) &&
-            c->t.w == w && c->t.h == h && c->t.gen == arena_gen[c->arena] && c->arena == arena) {
+            c->t.w == w && c->t.h == h && c->tx == texels && c->t.gen == arena_gen[c->arena] && c->arena == arena) {
             e = c;
             break;
         }
         if (!c->used || c->t.gen != arena_gen[c->arena]) { if (!e) e = c; if (!c->used) break; }
     }
     if (e && e->used && e->addr == tex_addr && e->serial == serial && e->pal == ph && e->key == (uint32_t)(fmt * 3 + tex_alpha) &&
-        e->t.w == w && e->t.h == h && e->t.gen == arena_gen[e->arena] && e->arena == arena) {
+        e->t.w == w && e->t.h == h && e->tx == texels && e->t.gen == arena_gen[e->arena] && e->arena == arena) {
         st->tex_hit++;
         goto found;
     }
@@ -93,7 +95,7 @@ static int texture(const uint8_t* m, uint32_t tex_addr, int palette, int tex_alp
         if (!pal && fmt <= 2) {
             uint16_t* d = host.alloc(arena, n * 2, &off);
             const uint64_t M = 0x00FF00FF00FF00FFull;
-            if (!d) { st->tex_fail++; return -1; }
+            if (!d) { need_reset = 1; st->tex_fail++; return -1; }
             for (i = 0; i + 4 <= n; i += 4) {
                 uint64_t x;
                 memcpy(&x, m + texels + i * 2, 8);
@@ -102,7 +104,7 @@ static int texture(const uint8_t* m, uint32_t tex_addr, int palette, int tex_alp
             }
             for (; i < n; i++) d[i] = (uint16_t)(m[texels + i * 2] << 8 | m[texels + i * 2 + 1]);
             e->used = 1; e->addr = tex_addr; e->serial = serial; e->pal = ph; e->key = (uint32_t)(fmt * 3 + tex_alpha);
-            e->arena = arena; e->t.w = w; e->t.h = h; e->t.texels = (uint32_t*)d; e->t.gpu_off = off; e->t.gen = arena_gen[arena];
+            e->tx = texels; e->arena = arena; e->t.w = w; e->t.h = h; e->t.texels = (uint32_t*)d; e->t.gpu_off = off; e->t.gen = arena_gen[arena];
             e->t.fmt16 = fmt + 1; e->t.force_alpha = !tex_alpha && fmt != 1;
             st->tex_new++;
             { double dt = nowms() - tt; acc_tex += dt; acc_pxn[fmt & 7] += (double)n; acc_pxt[fmt & 7] += dt; }
@@ -110,7 +112,7 @@ static int texture(const uint8_t* m, uint32_t tex_addr, int palette, int tex_alp
         }
 #endif
         uint32_t* px = host.alloc(arena, n * 4, &off);
-        if (!px) { st->tex_fail++; return -1; }
+        if (!px) { need_reset = 1; st->tex_fail++; return -1; }
         if (pal) {
             for (i = 0; i < (size_t)entries; i++) pa[i] = rd32(m, lay[L_PALETTE] + (((uint32_t)(palette + (int)i) & 1023) << 2));
             if (!tex_alpha) for (i = 0; i < (size_t)entries; i++) pa[i] |= 0xFF000000u;
@@ -129,7 +131,7 @@ static int texture(const uint8_t* m, uint32_t tex_addr, int palette, int tex_alp
             }
         }
         e->used = 1; e->addr = tex_addr; e->serial = serial; e->pal = ph; e->key = (uint32_t)(fmt * 3 + tex_alpha);
-        e->arena = arena; e->t.w = w; e->t.h = h; e->t.texels = px; e->t.gpu_off = off; e->t.gen = arena_gen[arena];
+        e->tx = texels; e->arena = arena; e->t.w = w; e->t.h = h; e->t.texels = px; e->t.gpu_off = off; e->t.gen = arena_gen[arena];
         e->t.fmt16 = 0; e->t.force_alpha = 0;
         st->tex_new++;
         { double dt = nowms() - tt; acc_tex += dt; acc_pxn[fmt & 7] += (double)n; acc_pxt[fmt & 7] += dt; }
@@ -216,9 +218,9 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
     uint32_t last_state[3] = { ~0u, ~0u, ~0u };
     double t0 = nowms(), t1, t2, tsort = 0;
     if (!five[31]) for (k = 0; k < 32; k++) five[k] = (uint8_t)(k * 255 / 31);
-    /* the arena of this frame's parity is reused: flush it before anything is decoded */
-    arena_gen[arena]++;
-    host.flush(arena);
+    /* textures stay in the arena from frame to frame; it is emptied only when it filled up (the host waits for the GPU) */
+    (void)arena;
+    if (need_reset) { need_reset = 0; arena_gen[0]++; host.flush(0); }
     f->nverts = 0; f->nbatches = 0; ntexlist = 0;
     st->frames++;
     st->tris_out = 0; st->dropped_cull = st->dropped_z = 0; st->tex_new = st->tex_hit = st->tex_fail = 0;
