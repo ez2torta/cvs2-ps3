@@ -19,6 +19,7 @@
 #include <audio/audio.h>
 #include <sys/event_queue.h>
 #include <sys/thread.h>
+#include <sys/process.h>
 #include <rsx/rsx.h>
 #include "rd_rsx.h"
 
@@ -445,6 +446,9 @@ int main(void) {
         }
         a_quit = 1;
         sayf("fin: %u frames en %.1f s", f, ms_since(t_all) / 1000.0);
+        usleep(200000);
+        /* the coroutine threads are parked on semaphores: leave the process explicitly */
+        sysProcessExit(0);
     }
     return 0;
 }
