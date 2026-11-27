@@ -247,6 +247,38 @@ u32 w2c_env_host_rom_read(struct w2c_env* i, u32 offset, u32 dst, u32 size) {
     fseek(rom, offset, SEEK_SET);
     return fread(MEM + dst, 1, size, rom) == size;
 }
+/* the board's saves (eeprom.bin, backup.bin): files in the save folder, written through a temporary one */
+#ifdef CVS2_APP
+#define SAVEDIR "/dev_hdd0/game/CVS2NAT01/USRDIR/"
+#else
+#define SAVEDIR "./"
+#endif
+u32 w2c_env_host_save_read(struct w2c_env* i, u32 name, u32 p, u32 size) {
+    char path[300];
+    FILE* f;
+    int ok;
+    (void)i;
+    snprintf(path, sizeof path, SAVEDIR "%s", (const char*)MEM + name);
+    f = fopen(path, "rb");
+    if (!f) return 0;
+    ok = fread(MEM + p, 1, size, f) == size;
+    fclose(f);
+    return ok;
+}
+u32 w2c_env_host_save_write(struct w2c_env* i, u32 name, u32 p, u32 size) {
+    char path[300], tmp[310];
+    FILE* f;
+    int ok;
+    (void)i;
+    snprintf(path, sizeof path, SAVEDIR "%s", (const char*)MEM + name);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    f = fopen(tmp, "wb");
+    if (!f) return 0;
+    ok = fwrite(MEM + p, 1, size, f) == size;
+    ok = fclose(f) == 0 && ok;
+    if (ok) { remove(path); rename(tmp, path); } else remove(tmp);
+    return ok;
+}
 u32 w2c_env_host_rom_size(struct w2c_env* i) { (void)i; return rom_size; }
 u32 w2c_env_syRtcGetDate(struct w2c_env* i, u32 p) { (void)i; (void)p; return 0; }
 

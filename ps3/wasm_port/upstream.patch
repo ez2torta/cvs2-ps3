@@ -186,6 +186,37 @@ index 638858c..8d04f09 100644
      if ((missing = find(path, host_arcade.version, &f)) != NULL) {
          host_log("image: no %s in %s", missing, path);
          return 0;
+diff --git a/ports/port/naomi/nl_am.c b/ports/port/naomi/nl_am.c
+index 5ba3491..6a538c8 100644
+--- a/ports/port/naomi/nl_am.c
++++ b/ports/port/naomi/nl_am.c
+@@ -170,6 +170,17 @@ static int user_backup_size;
+ static char* user_eeprom;
+ static int user_eeprom_size;
+ 
++#ifdef CVS2_WASM
++/* no files in the module: the embedder keeps the saves (1 when the whole of it was read / written) */
++__attribute__((import_module("env"), import_name("host_save_read"))) int host_save_read(const char* name, void* p, int size);
++__attribute__((import_module("env"), import_name("host_save_write"))) int host_save_write(const char* name, const void* p, int size);
++static int load_file(const char* name, char* p, int size) {
++    return host_save_read(name, p, size);
++}
++void host_save_file(const char* name, const void* p, int size) {
++    host_save_write(name, p, size);
++}
++#else
+ static int load_file(const char* name, char* p, int size) {
+     FILE* f = fopen(name, "rb");
+     int ok;
+@@ -200,6 +211,8 @@ void host_save_file(const char* name, const void* p, int size) {
+     }
+ }
+ 
++#endif
++
+ static void save_file(const char* name, const char* p, int size) {
+ #ifdef __3DS__
+     if (ctr_save_later(name, p, size)) {
 diff --git a/ports/port/nl/nl_sys.c b/ports/port/nl/nl_sys.c
 index fcc925e..b95953e 100644
 --- a/ports/port/nl/nl_sys.c

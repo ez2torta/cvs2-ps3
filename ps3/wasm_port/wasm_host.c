@@ -47,7 +47,7 @@ void* host_try_calloc(size_t n, size_t size) {
 }
 int sdl_save_later(const char* name, const void* data, int size) {
     (void)name; (void)data; (void)size;
-    return 1;
+    return 0;   /* host_save_file does it */
 }
 /* the clock the game reads follows the frames, so a run is the same every time */
 clock_t clock(void) {
