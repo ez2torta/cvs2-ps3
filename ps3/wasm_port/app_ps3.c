@@ -249,6 +249,7 @@ static void hb_run(void* arg) {
 }
 
 static int shots_done;
+static uint32_t tfail_acc, tfail_logged;
 static void save_ppm(const char* name, const uint8_t* mem_or_null, const uint32_t* px, uint32_t w, uint32_t h, uint32_t pitch_words, int le_raw) {
     char path[160], hd[32];
     uint32_t y, x;
@@ -402,6 +403,8 @@ int main(void) {
             tb = now_tb();
             rdx_build(MEM, &rf, (int)(f & 1));
             sb += ms_since(tb);
+            tfail_acc += (uint32_t)rf.st.tex_fail;
+            if (rf.st.tex_fail && tfail_logged < 20) { tfail_logged++; sayf("tex_fail %d en el frame %u (nuevas %d)", (int)rf.st.tex_fail, f, (int)rf.st.tex_new); }
             td = now_tb();
             rdg_draw(&rf, foff[cur]);
             sd += ms_since(td);
@@ -443,7 +446,7 @@ int main(void) {
                 sayf("frames %u: %.1f fps | juego %.2f ms | sonido %.2f | build %.2f | gpu-submit %.2f | espera flip %.2f (max %.1f)", f + 1,
                      120.0 * 1000.0 / el, sg / 120, ss / 120, sb / 120, sd / 120, sw / 120, wmax);
                 sayf("audio: ring %u/%u, underruns %u, overruns %u, ajuste %+.3f", aw - ar, ARING, a_under, a_over, a_ratio_adj);
-                { static uint64_t pr, pb; sayf("rom: %u lecturas, %.1f MB, %.1f ms (max %.1f ms)", (unsigned)(rom_reads - pr), (double)(rom_bytes - pb) / 1048576.0, rom_ms_acc, rom_ms_max); pr = rom_reads; pb = rom_bytes; rom_ms_acc = 0; rom_ms_max = 0; if (sv_n) { sayf("guardado: %u escrituras, %.1f ms", (unsigned)sv_n, sv_ms); sv_n = 0; sv_ms = 0; } }
+                { static uint64_t pr, pb; sayf("rom: %u lecturas, %.1f MB, %.1f ms (max %.1f ms)", (unsigned)(rom_reads - pr), (double)(rom_bytes - pb) / 1048576.0, rom_ms_acc, rom_ms_max); pr = rom_reads; pb = rom_bytes; rom_ms_acc = 0; rom_ms_max = 0; { static uint32_t pc, pr_, ps_; sayf("coro: +%u crear, +%u reiniciar, +%u switch; tex_fail %u", (unsigned)(tr_create - pc), (unsigned)(tr_restart - pr_), (unsigned)(tr_switch - ps_), (unsigned)tfail_acc); pc = tr_create; pr_ = tr_restart; ps_ = tr_switch; tfail_acc = 0; } if (sv_n) { sayf("guardado: %u escrituras, %.1f ms", (unsigned)sv_n, sv_ms); sv_n = 0; sv_ms = 0; } }
                 sg = sb = sd = sw = wmax = ss = 0; t_loop = now_tb();
             }
             if (f % 600 == 599 || f == 1 || f == 1000 || f == 1500) {
