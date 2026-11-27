@@ -53,7 +53,7 @@ static uint32_t foff[2];
 static int quit_req;
 static void sysutil_cb(u64 status, u64 param, void* usrdata) {
     (void)param; (void)usrdata;
-    if (status == SYSUTIL_EXIT_GAME) quit_req = 1;
+    if (status == SYSUTIL_EXIT_GAME) { quit_req = 1; say("sysutil: EXIT_GAME recibido"); }
 }
 
 static int video_init(void) {
@@ -431,6 +431,7 @@ int main(void) {
             }
             cur ^= 1;
             nflip++;
+            if (f % 30 == 29) { char tk[48]; snprintf(tk, sizeof tk, "tick %u", f + 1); say(tk); }
             if (f % 120 == 119) {
                 double el = ms_since(t_loop);
                 sayf("frames %u: %.1f fps | juego %.2f ms | sonido %.2f | build %.2f | gpu-submit %.2f | espera flip %.2f (max %.1f)", f + 1,
@@ -446,6 +447,16 @@ int main(void) {
         }
         a_quit = 1;
         sayf("fin: %u frames en %.1f s", f, ms_since(t_all) / 1000.0);
+        if (a_ok) {
+            u64 rv;
+            sysThreadJoin(a_thread, &rv);
+            say("cierre: hilo de audio unido");
+            audioPortStop(a_port);
+            audioRemoveNotifyEventQueue(a_key);
+            audioPortClose(a_port);
+            audioQuit();
+            say("cierre: audio cerrado");
+        }
         usleep(200000);
         /* the coroutine threads are parked on semaphores: leave the process explicitly */
         sysProcessExit(0);
