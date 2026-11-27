@@ -362,6 +362,12 @@ int main(void) {
             for (k = 0; k < sizeof shot_frames / sizeof shot_frames[0]; k++) if (shot_frames[k] == f) shot = 1;
             if (pad_shot) { shot = 1; pad_shot = 0; }
             {
+                /* remote trigger: an empty shot.txt in USRDIR makes 4 captures, 10 frames apart */
+                static int burst;
+                if (f % 30 == 15) { FILE* t = fopen(USR "shot.txt", "rb"); if (t) { fclose(t); remove(USR "shot.txt"); burst = 4; say("captura remota pedida (shot.txt)"); } }
+                if (burst > 0 && f % 10 == 0) { shot = 1; burst--; }
+            }
+            {
                 /* L2: every debug mode for 40 frames each, a capture at the end of each */
                 static const uint32_t sw[] = { 0, 1, 2, 4, 8, 16, 32, 64, 128, 256 };
                 static int sw_on; static unsigned sw_f0;
