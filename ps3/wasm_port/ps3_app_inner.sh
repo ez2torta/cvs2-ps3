@@ -12,7 +12,7 @@ for v in rx_vp; do $P/bin/cgcomp -a -v /src/ps3/wasm_port/shaders/$v.asm $v.vpo;
 for v in rx_fp_flat rx_fp_dec rx_fp_mod rx_fp_moda rx_fp_deca rx_fp_dbga rx_fp_dbgb rx_fp_dbgc rx_fp_dbgd rx_fp_dbge; do $P/bin/cgcomp -a -f /src/ps3/wasm_port/shaders/$v.asm $v.fpo; python3 /src/ps3/rsxtest/bin2h.py $v.fpo ${v}_fpo > $v.h; done
 cat > cc.sh <<EOS
 #!/bin/sh
-exec $P/ppu/bin/ppu-gcc -std=gnu99 -O2 -mcpu=cell -mhard-float -mno-altivec -ffp-contract=off -fno-strict-aliasing -DWABT_BIG_ENDIAN=1 -DWASM_RT_USE_MMAP=0 -DWASM_RT_TRAP_HANDLER=cvs2_trap -DWASM_RT_USE_STACK_DEPTH_COUNT=0 -DCVS2_APP -I/src/ps3/wasm_port -I. -include /src/ps3/wasm_bench/stub_ps3/sigjmp_shim.h -I/src/ps3/wasm_bench/stub_ps3 -I. -I$WABT/include -I$W2 -I$P/ppu/include -c "\$1" -o "\$(basename \$1).o"
+exec $P/ppu/bin/ppu-gcc -std=gnu99 -O2 -mcpu=cell -mhard-float -mno-altivec -ffp-contract=off -fno-strict-aliasing -DWABT_BIG_ENDIAN=1 -DWASM_RT_USE_MMAP=0 -DWASM_RT_TRAP_HANDLER=cvs2_trap -DWASM_RT_USE_STACK_DEPTH_COUNT=0 -DCVS2_APP -DRDX_NATIVE16 -I/src/ps3/wasm_port -I. -include /src/ps3/wasm_bench/stub_ps3/sigjmp_shim.h -I/src/ps3/wasm_bench/stub_ps3 -I. -I$WABT/include -I$W2 -I$P/ppu/include -c "\$1" -o "\$(basename \$1).o"
 EOS
 chmod +x cc.sh
 ls cvs2_*.c | grep -v impl > list.txt; echo stubs.c >> list.txt; echo /src/ps3/wasm_port/harness.c >> list.txt; echo /src/ps3/wasm_port/rdx.c >> list.txt; echo /src/ps3/wasm_port/rd_rsx.c >> list.txt; echo $W2/wasm-rt-impl.c >> list.txt; echo $W2/wasm-rt-mem-impl.c >> list.txt

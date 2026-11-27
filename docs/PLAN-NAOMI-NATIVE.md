@@ -225,3 +225,10 @@ Primera vez en una PS3 con HEN. La app es "CvS2 Naomi Native" (`CVS2NAT01`); el 
 
 **Apagados de la consola**
 La PS3 se apagó por sí sola en dos ocasiones al lanzar la app normal. En la primera no se había escrito ningún log (ni `launcher.txt`); en la segunda tampoco hay conclusión. Sin causa confirmada: puede ser consumo/calor, HEN o el arranque; conviene probar con la consola fría y vigilar la temperatura. Dos cuelgues anteriores se debieron al bucle de `cvs2_init`, ya corregido.
+
+## F5: primeras optimizaciones de `rdx_build` (2026-11-27)
+- Medido en x86 con temporizadores (`rdx_summary` imprime `build ms: total = pre + sort + tex + tri` y Kpx/ms por formato): el coste de `rdx_build` es casi todo la **decodificación de texturas** (en combate ~3 ms en x86, ~28 ms en la PPU); el recorrido de triángulos cuesta ~0,05 ms y la ordenación 0,02 ms.
+- Los formatos de 16 bits (A1R5G5B5, R5G6B5, A4R4G4B4) dominan los píxeles decodificados, con una división por píxel en el de 565.
+- Cambios: (1) las texturas de 16 bits van a la GPU **tal cual**, con cada palabra intercambiada (`RDX_NATIVE16`, solo en la app de PS3): la mitad de bytes escritos en la memoria de la GPU y sin decodificación por píxel; si la textura no usa alfa, el remap fuerza A=1. Las paletizadas siguen decodificándose a ARGB8. (2) Vértice compacto de 36 bytes (antes 80): colores como 4 bytes normalizados, sin relleno ni color de niebla. (3) Arenas de texturas de 24 MB (antes 40). (4) Sin trabajo de niebla por vértice mientras los shaders no la usen.
+- Sin medir en consola: todo esto es el parche 11. Si la imagen sale mal, el sospechoso es el formato nativo (orden de bytes o remap) o el atributo de color de 4 bytes.
+- Arreglo en el arnés x86: reservaba una textura con `malloc` por cada una y nunca la liberaba; en una corrida larga llenaba la memoria del PC (la causa más probable de que el PC se reiniciara). Ahora usa dos arenas por paridad de frame, como la consola.

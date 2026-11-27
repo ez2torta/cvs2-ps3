@@ -285,7 +285,7 @@ int main(void) {
     uint32_t lay[L_WORDS];
     int pending_shot = -1;
     uint32_t pend_dbg = 0;
-    char sb_[512];
+    char sb_[1024];
     for (k = 1500; k <= 2580; k += 120) { char b[32]; snprintf(b, sizeof b, ",%u:b1", k); strcat(press, b); }
     setenv("CVS2_PRESS", press, 1);
     logf1 = fopen(USR "cvs2_rsx.txt", "w");

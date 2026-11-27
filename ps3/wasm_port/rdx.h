@@ -15,7 +15,7 @@ enum {
 };
 
 /* a vertex as the vertex program takes it: clip position (x, y, z, w), texture coordinates, base and offset colours */
-typedef struct { float x, y, z, w, u, v, pad0, pad1, r, g, b, a, or_, og, ob, oa, fr, fg, fb, ff; } RDX_VERT;   /* 80 bytes: ff the fog factor */
+typedef struct { float x, y, z, w, u, v; uint8_t r, g, b, a, or_, og, ob, oa; float ff; } RDX_VERT;   /* 36 bytes; colours are bytes in this order (the GPU reads them normalised); ff the fog factor */
 
 /* what one batch needs of the pipeline */
 typedef struct {
@@ -33,6 +33,8 @@ typedef struct {
     uint32_t gpu_off;           /* the allocator's offset for it */
     uint32_t gen;               /* the arena generation it was made in */
     int arena;
+    int fmt16;                  /* 0: texels are ARGB8; 1 A1R5G5B5, 2 R5G6B5, 3 A4R4G4B4: the GPU's own 16-bit words (RDX_NATIVE16) */
+    int force_alpha;            /* the alpha channel reads as one */
 } RDX_TEX;
 
 typedef struct {
@@ -43,6 +45,7 @@ typedef struct {
     uint32_t fog_color;
     uint32_t fmt_count[8];
 } RDX_STATS;
+
 
 typedef struct {
     RDX_VERT* verts; uint32_t nverts, maxverts;
@@ -59,6 +62,7 @@ typedef struct {
        asked for at the start of its frame */
     void* (*alloc)(int arena, size_t bytes, uint32_t* off);
     void (*flush)(int arena);
+    double (*ms)(void);         /* a clock in milliseconds, or NULL: the build's timing */
 } RDX_HOST;
 
 int rdx_init(const RDX_HOST* host, const uint32_t* layout);

@@ -450,9 +450,20 @@ static FILE* wavf; static uint32_t wav_n;
 static const unsigned char wavh[44] = { 'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,1,0,2,0,0,0,0,0,0,0,0,0,4,0,16,0,'d','a','t','a',0,0,0,0 };
 static int use_rdx;
 static RDX_FRAME rdxf;
-static void* rdx_alloc(int arena, size_t bytes, uint32_t* off) { (void)arena; *off = 0; return malloc(bytes); }
-static void rdx_flush(int arena) { (void)arena; }
-static const RDX_HOST rdx_host = { rdx_alloc, rdx_flush };
+/* two bump arenas by frame parity, as on the console (a malloc per texture, never freed, filled the PC's memory) */
+#define RDX_ARENA (48u << 20)
+static uint8_t* rdx_arena[2]; static size_t rdx_pos[2];
+static void* rdx_alloc(int arena, size_t bytes, uint32_t* off) {
+    size_t n = (bytes + 127) & ~(size_t)127;
+    if (!rdx_arena[arena]) rdx_arena[arena] = malloc(RDX_ARENA);
+    if (!rdx_arena[arena] || rdx_pos[arena] + n > RDX_ARENA) return NULL;
+    *off = (uint32_t)rdx_pos[arena];
+    rdx_pos[arena] += n;
+    return rdx_arena[arena] + rdx_pos[arena] - n;
+}
+static void rdx_flush(int arena) { rdx_pos[arena] = 0; }
+static double rdx_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6; }
+static const RDX_HOST rdx_host = { rdx_alloc, rdx_flush, rdx_now };
 int main(int argc, char** argv) {
     unsigned frames = argc > 2 ? (unsigned)atoi(argv[2]) : 100, f;
     const char* rompath = argc > 1 ? argv[1] : "arcade/SNKGD_SL.BIN";
@@ -489,7 +500,7 @@ int main(int argc, char** argv) {
             if (p && n) { fwrite(MEM + p, 4, n, wavf); wav_n += n; }
         }
         if (use_rdx) {
-            char b[400];
+            char b[1024];
             rdx_build(MEM, &rdxf, (int)(f & 1));
             if (f % 300 == 0 || shot) fprintf(stderr, "%s\n", rdx_summary(&rdxf, b, sizeof b));
             if (shot && getenv("CVS2_RDXVIEW")) {

@@ -72,13 +72,12 @@ void rdx_view(const RDX_FRAME* f, uint32_t* out /* 640x480 ARGB */) {
                 u = (l0 * v[0]->u * iw[0] + l1 * v[1]->u * iw[1] + l2 * v[2]->u * iw[2]) / ws;
                 vv = (l0 * v[0]->v * iw[0] + l1 * v[1]->v * iw[1] + l2 * v[2]->v * iw[2]) / ws;
                 {
-                    const float* a[3] = { &v[0]->r, &v[1]->r, &v[2]->r };
-                    const float* o[3] = { &v[0]->or_, &v[1]->or_, &v[2]->or_ };
-                    const float* g[3] = { &v[0]->fr, &v[1]->fr, &v[2]->fr };
+                    const uint8_t* a[3] = { &v[0]->r, &v[1]->r, &v[2]->r };
+                    const uint8_t* o[3] = { &v[0]->or_, &v[1]->or_, &v[2]->or_ };
                     for (c = 0; c < 4; c++) {
-                        base[c] = (l0 * a[0][c] * iw[0] + l1 * a[1][c] * iw[1] + l2 * a[2][c] * iw[2]) / ws;
-                        off[c] = (l0 * o[0][c] * iw[0] + l1 * o[1][c] * iw[1] + l2 * o[2][c] * iw[2]) / ws;
-                        fg[c] = (l0 * g[0][c] * iw[0] + l1 * g[1][c] * iw[1] + l2 * g[2][c] * iw[2]) / ws;
+                        base[c] = (l0 * a[0][c] * iw[0] + l1 * a[1][c] * iw[1] + l2 * a[2][c] * iw[2]) / ws / 255.0f;
+                        off[c] = (l0 * o[0][c] * iw[0] + l1 * o[1][c] * iw[1] + l2 * o[2][c] * iw[2]) / ws / 255.0f;
+                        fg[c] = 0;
                     }
                 }
                 if (b && b->has_tex) {

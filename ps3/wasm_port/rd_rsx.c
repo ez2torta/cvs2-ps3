@@ -28,7 +28,7 @@ enum { P_FLAT, P_DEC, P_MOD, P_MODA, P_DECA, P_DA, P_DB, P_DC, P_DD, P_DE, NP };
 #define RT_H 480
 #define RT_PITCH (RT_W * 4)
 #define MAX_VERTS 140000u
-#define ARENA_BYTES (40u << 20)
+#define ARENA_BYTES (24u << 20)
 
 static gcmContextData* ctx;
 static uint32_t dw, dh, dpitch, ddoff;
@@ -73,8 +73,10 @@ static void* tex_alloc(int a, size_t bytes, uint32_t* off) {
         return p;
     }
 }
-static void tex_flush(int a) { arena[a].pos = 0; flushes++; }
-static const RDX_HOST rhost = { tex_alloc, tex_flush };
+static uint32_t arena_peak;
+static void tex_flush(int a) { if (arena[a].pos > arena_peak) arena_peak = arena[a].pos; arena[a].pos = 0; flushes++; }
+static double now_ms(void) { return (double)__builtin_ppc_get_timebase() / 79800.0; }
+static const RDX_HOST rhost = { tex_alloc, tex_flush, now_ms };
 
 int rdg_init(void* gcm_ctx, uint32_t w, uint32_t h, uint32_t pitch, const uint32_t* layout, void (*say)(const char*)) {
     int i;
@@ -126,21 +128,25 @@ static void set_surface(uint32_t off, uint32_t pitch, uint32_t zo, uint32_t zpit
 static void bind_arrays(uint32_t base) {
     rsxInvalidateVertexCache(ctx);
     rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0, base, sizeof(RDX_VERT), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
-    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0, 0, base + 16, sizeof(RDX_VERT), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
-    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX1, 0, base + 32, sizeof(RDX_VERT), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
-    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX2, 0, base + 48, sizeof(RDX_VERT), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
-    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX3, 0, base + 64, sizeof(RDX_VERT), 4, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0, 0, base + 16, sizeof(RDX_VERT), 2, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX1, 0, base + 24, sizeof(RDX_VERT), 4, GCM_VERTEX_DATA_TYPE_U8, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX2, 0, base + 28, sizeof(RDX_VERT), 4, GCM_VERTEX_DATA_TYPE_U8, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX3, 0, base + 32, sizeof(RDX_VERT), 1, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
 }
 
-static void load_tex(uint32_t off, int w, int h, int bilinear, int wu, int wv) {
+static void load_tex(const RDX_TEX* tx, int bilinear, int wu, int wv) {
+    uint32_t off = tx->gpu_off;
+    int w = tx->w, h = tx->h;
+    static const uint8_t gfmt[4] = { GCM_TEXTURE_FORMAT_A8R8G8B8, GCM_TEXTURE_FORMAT_A1R5G5B5, GCM_TEXTURE_FORMAT_R5G6B5, GCM_TEXTURE_FORMAT_A4R4G4B4 };
+    uint32_t bpp = tx->fmt16 ? 2u : 4u;
     gcmTexture t;
     static const uint8_t wrap[3] = { GCM_TEXTURE_REPEAT, GCM_TEXTURE_MIRRORED_REPEAT, GCM_TEXTURE_CLAMP_TO_EDGE };
     memset(&t, 0, sizeof t);
-    t.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_LIN;
+    t.format = gfmt[tx->fmt16] | GCM_TEXTURE_FORMAT_LIN;
     t.mipmap = 1; t.dimension = GCM_TEXTURE_DIMS_2D; t.cubemap = GCM_FALSE;
-    t.remap = 0x0000aae4u;
+    t.remap = tx->force_alpha ? 0x0000a9e4u : 0x0000aae4u;
     t.width = (uint16_t)w; t.height = (uint16_t)h; t.depth = 1;
-    t.location = GCM_LOCATION_RSX; t.pitch = (uint32_t)w * 4; t.offset = off;
+    t.location = GCM_LOCATION_RSX; t.pitch = (uint32_t)w * bpp; t.offset = off;
     rsxInvalidateTextureCache(ctx, GCM_INVALIDATE_TEXTURE);
     rsxLoadTexture(ctx, 0, &t);
     rsxTextureControl(ctx, 0, GCM_TRUE, 0 << 8, 12 << 8, GCM_TEXTURE_MAX_ANISO_1);
@@ -209,7 +215,7 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
         use_prog(p);
         if (b->has_tex && (!(rdg_dbg & 8) || (rdg_dbg & 16) || (rdg_dbg & 256))) {
             const RDX_TEX* t = &f->tex[b->tex];
-            load_tex(t->gpu_off, t->w, t->h, b->bilinear, b->wrap_u, b->wrap_v);
+            load_tex(t, b->bilinear, b->wrap_u, b->wrap_v);
             cur_tex = b->tex;
         }
         if (rdg_dbg & 2) rsxSetDepthFunc(ctx, GCM_ALWAYS);
@@ -239,8 +245,8 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
         cx0 = (float)x0 * 2.0f / (float)dw - 1.0f; cx1 = (float)(x0 + dst_w) * 2.0f / (float)dw - 1.0f;
         cy0 = 1.0f - 2.0f * (float)y0 / (float)dh; cy1 = 1.0f - 2.0f * (float)(y0 + dst_h) / (float)dh;
         {
-            RDX_VERT A = { cx0, cy0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 }, B = { cx1, cy0, 0, 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
-            RDX_VERT C = { cx1, cy1, 0, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 }, D = { cx0, cy1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
+            RDX_VERT A = { cx0, cy0, 0, 1, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0 }, B = { cx1, cy0, 0, 1, 1, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0 };
+            RDX_VERT C = { cx1, cy1, 0, 1, 1, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 }, D = { cx0, cy1, 0, 1, 0, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 };
             q[0] = A; q[1] = B; q[2] = C; q[3] = A; q[4] = C; q[5] = D;
         }
         if (total + 6 <= MAX_VERTS) {
@@ -270,6 +276,6 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
 
 const uint32_t* rdg_rt(void) { return rt; }
 void rdg_stats(char* buf, int n) {
-    snprintf(buf, (size_t)n, "rdg: batches=%u verts=%u drop_verts=%u arena flush=%u tex_full=%u", drawn_batches, drawn_verts,
-             dropped_verts, flushes, texfull);
+    snprintf(buf, (size_t)n, "rdg: batches=%u verts=%u drop_verts=%u arena flush=%u tex_full=%u arena_pico=%u KB", drawn_batches, drawn_verts,
+             dropped_verts, flushes, texfull, arena_peak >> 10);
 }

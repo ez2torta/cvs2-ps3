@@ -5,6 +5,9 @@
 #include "rdx.h"
 
 static RDX_HOST host;
+static double acc_pre, acc_sort, acc_tex, acc_tri, acc_all; static uint32_t acc_n; static double acc_pxn[8], acc_pxt[8];
+static inline double nowms(void) { return host.ms ? host.ms() : 0.0; }
+#define RDX_FOG 0   /* per-vertex fog: off while the shaders have none */
 static uint32_t lay[L_WORDS];
 static uint32_t arena_gen[2];
 
@@ -82,7 +85,30 @@ static int texture(const uint8_t* m, uint32_t tex_addr, int palette, int tex_alp
     }
     if (!e) e = &hash_tab[slot];       /* replace the first of the run */
     {
+        double tt = nowms();
         uint32_t off = 0;
+#ifdef RDX_NATIVE16
+        /* the 16-bit formats go to the GPU as they are, each word byte-swapped (it reads them big-endian): half the bytes
+           of ARGB8 written to the GPU's memory, and no per-pixel decode */
+        if (!pal && fmt <= 2) {
+            uint16_t* d = host.alloc(arena, n * 2, &off);
+            const uint64_t M = 0x00FF00FF00FF00FFull;
+            if (!d) { st->tex_fail++; return -1; }
+            for (i = 0; i + 4 <= n; i += 4) {
+                uint64_t x;
+                memcpy(&x, m + texels + i * 2, 8);
+                x = ((x & M) << 8) | ((x >> 8) & M);
+                memcpy(d + i, &x, 8);
+            }
+            for (; i < n; i++) d[i] = (uint16_t)(m[texels + i * 2] << 8 | m[texels + i * 2 + 1]);
+            e->used = 1; e->addr = tex_addr; e->serial = serial; e->pal = ph; e->key = (uint32_t)(fmt * 3 + tex_alpha);
+            e->arena = arena; e->t.w = w; e->t.h = h; e->t.texels = (uint32_t*)d; e->t.gpu_off = off; e->t.gen = arena_gen[arena];
+            e->t.fmt16 = fmt + 1; e->t.force_alpha = !tex_alpha && fmt != 1;
+            st->tex_new++;
+            { double dt = nowms() - tt; acc_tex += dt; acc_pxn[fmt & 7] += (double)n; acc_pxt[fmt & 7] += dt; }
+            goto found;
+        }
+#endif
         uint32_t* px = host.alloc(arena, n * 4, &off);
         if (!px) { st->tex_fail++; return -1; }
         if (pal) {
@@ -104,7 +130,9 @@ static int texture(const uint8_t* m, uint32_t tex_addr, int palette, int tex_alp
         }
         e->used = 1; e->addr = tex_addr; e->serial = serial; e->pal = ph; e->key = (uint32_t)(fmt * 3 + tex_alpha);
         e->arena = arena; e->t.w = w; e->t.h = h; e->t.texels = px; e->t.gpu_off = off; e->t.gen = arena_gen[arena];
+        e->t.fmt16 = 0; e->t.force_alpha = 0;
         st->tex_new++;
+        { double dt = nowms() - tt; acc_tex += dt; acc_pxn[fmt & 7] += (double)n; acc_pxt[fmt & 7] += dt; }
     }
 found:
     if (ntexlist == maxtexlist) {
@@ -123,7 +151,7 @@ static void grow_v(RDX_FRAME* f, uint32_t n) {
         f->verts = realloc(f->verts, (size_t)f->maxverts * sizeof *f->verts);
     }
 }
-static void col(uint32_t argb, float* r, float* g, float* b, float* a) {
+static void col_unused(uint32_t argb, float* r, float* g, float* b, float* a) {
     *a = (float)(argb >> 24) * (1.0f / 255.0f); *r = (float)(argb >> 16 & 255) * (1.0f / 255.0f);
     *g = (float)(argb >> 8 & 255) * (1.0f / 255.0f); *b = (float)(argb & 255) * (1.0f / 255.0f);
 }
@@ -160,14 +188,12 @@ static float fog_value(float z) {
 static void put_corner(RDX_VERT* o, const V* v, uint32_t base, uint32_t offset, int use_alpha, int fogged) {
     float wc = 1.0f / v->z;
     float nx = v->x * (2.0f / 640.0f) - 1.0f, ny = 1.0f - v->y * (2.0f / 480.0f), nz = depth_of(v->z);
-    memset(o, 0, sizeof *o);
+    uint32_t bc = use_alpha ? base : base | 0xFF000000u;
     o->x = nx * wc; o->y = ny * wc; o->z = nz * wc; o->w = wc;
     o->u = v->u; o->v = v->v;
-    col(use_alpha ? base : base | 0xFF000000u, &o->r, &o->g, &o->b, &o->a);
-    col(offset & 0xFFFFFFu, &o->or_, &o->og, &o->ob, &o->oa);
-    o->oa = 0;
-    o->fr = fog_r; o->fg = fog_g; o->fb = fog_b;
-    o->ff = fogged ? fog_value(v->z) : 0.0f;
+    o->a = (uint8_t)(bc >> 24); o->r = (uint8_t)(bc >> 16); o->g = (uint8_t)(bc >> 8); o->b = (uint8_t)bc;
+    o->oa = 0; o->or_ = (uint8_t)(offset >> 16); o->og = (uint8_t)(offset >> 8); o->ob = (uint8_t)offset;
+    o->ff = (RDX_FOG && fogged) ? fog_value(v->z) : 0.0f;
 }
 
 typedef struct { float key; uint32_t idx; } SK;
@@ -188,6 +214,7 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
     RDX_STATS* st = &f->st;
     float zl = 3.0e38f, zh = 0.0f;
     uint32_t last_state[3] = { ~0u, ~0u, ~0u };
+    double t0 = nowms(), t1, t2, tsort = 0;
     if (!five[31]) for (k = 0; k < 32; k++) five[k] = (uint8_t)(k * 255 / 31);
     /* the arena of this frame's parity is reused: flush it before anything is decoded */
     arena_gen[arena]++;
@@ -231,6 +258,7 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
     zlo_ = zl * 0.5f; zhi_ = zh * 2.0f;
     st->zlo = zl; st->zhi = zh;
 
+    t1 = nowms();
     /* background: three corners; flat when they agree */
     {
         uint32_t bg = frame + lay[L_F_BG];
@@ -280,7 +308,7 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
                 sorted[i].key = (rdf(m, t + 8) + rdf(m, t + 36) + rdf(m, t + 64)) * (1.0f / 3.0f);
                 sorted[i].idx = i;
             }
-            qsort(sorted, n, sizeof *sorted, cmp_sk);
+            { double ts = nowms(); qsort(sorted, n, sizeof *sorted, cmp_sk); tsort += nowms() - ts; }
         }
         for (i = 0; i < n; i++) {
             uint32_t ta = tp + (list == 2 ? sorted[i].idx : i) * lay[L_TRI_SIZE];
@@ -345,6 +373,8 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
             st->tris_out++;
         }
     }
+    t2 = nowms();
+    acc_pre += t1 - t0; acc_sort += tsort; acc_tri += t2 - t1 - tsort; acc_all += t2 - t0; acc_n++;
     f->tex = texlist; f->ntex = ntexlist;
     f->st.batches = f->nbatches; f->st.verts = f->nverts;
 }
@@ -356,5 +386,15 @@ const char* rdx_summary(const RDX_FRAME* f, char* buf, int n) {
              s->tex_new, s->tex_hit, s->tex_fail, s->tris_fog, s->tris_offset, s->tris_flat, (double)s->zlo, (double)s->zhi,
              (double)s->fog_tmax, (double)s->fog_density, s->fog_color,
              s->fmt_count[0], s->fmt_count[1], s->fmt_count[2], s->fmt_count[3], s->fmt_count[4], s->fmt_count[5], s->fmt_count[6]);
+    {
+        size_t l = strlen(buf);
+        if (acc_n && l + 8 < (size_t)n) {
+            snprintf(buf + l, n - l, " | build ms: total %.2f = pre %.2f + sort %.2f + tex %.2f (decode) + tri %.2f (sin tex)", acc_all / acc_n, acc_pre / acc_n,
+                     acc_sort / acc_n, acc_tex / acc_n, (acc_tri - acc_tex) / acc_n);
+            l = strlen(buf);
+            { int q; for (q = 0; q < 8; q++) if (acc_pxn[q] > 0 && l + 64 < (size_t)n) { snprintf(buf + l, n - l, " fmt%d:%.0fKpx/f %.2fms", q, acc_pxn[q] / acc_n / 1000.0, acc_pxt[q] / acc_n); l = strlen(buf); acc_pxn[q] = acc_pxt[q] = 0; } }
+            acc_pre = acc_sort = acc_tex = acc_tri = acc_all = 0; acc_n = 0;
+        }
+    }
     return buf;
 }
