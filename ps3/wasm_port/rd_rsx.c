@@ -17,8 +17,13 @@
 #include "rx_fp_mod.h"
 #include "rx_fp_moda.h"
 #include "rx_fp_deca.h"
+#include "rx_fp_dbga.h"
+#include "rx_fp_dbgb.h"
+#include "rx_fp_dbgc.h"
+#include "rx_fp_dbgd.h"
+#include "rx_fp_dbge.h"
 
-enum { P_FLAT, P_DEC, P_MOD, P_MODA, P_DECA, NP };
+enum { P_FLAT, P_DEC, P_MOD, P_MODA, P_DECA, P_DA, P_DB, P_DC, P_DD, P_DE, NP };
 #define RT_W 640
 #define RT_H 480
 #define RT_PITCH (RT_W * 4)
@@ -37,6 +42,7 @@ static uint32_t fp_off[NP];
 static RDX_VERT* vbuf[2]; static uint32_t voff[2];
 static struct { uint8_t* base; uint32_t off, pos, size; } arena[2];
 static int par;
+uint32_t rdg_dbg;
 static uint32_t dropped_verts, flushes, texfull;
 static uint32_t drawn_batches, drawn_verts;
 
@@ -76,7 +82,8 @@ int rdg_init(void* gcm_ctx, uint32_t w, uint32_t h, uint32_t pitch, const uint32
     ctx = (gcmContextData*)gcm_ctx; dw = w; dh = h; dpitch = pitch;
     { uint32_t sz; rsxVertexProgramGetUCode(vpo, &vp_ucode, &sz); }
     if (load_fp(P_FLAT, rx_fp_flat_fpo) || load_fp(P_DEC, rx_fp_dec_fpo) || load_fp(P_MOD, rx_fp_mod_fpo) ||
-        load_fp(P_MODA, rx_fp_moda_fpo) || load_fp(P_DECA, rx_fp_deca_fpo)) { say("rdg: sin memoria para fp"); return -1; }
+        load_fp(P_MODA, rx_fp_moda_fpo) || load_fp(P_DECA, rx_fp_deca_fpo) ||
+        load_fp(P_DA, rx_fp_dbga_fpo) || load_fp(P_DB, rx_fp_dbgb_fpo) || load_fp(P_DC, rx_fp_dbgc_fpo) || load_fp(P_DD, rx_fp_dbgd_fpo) || load_fp(P_DE, rx_fp_dbge_fpo)) { say("rdg: sin memoria para fp"); return -1; }
     rt = alloc_rsx(64, RT_PITCH * RT_H, &rtoff);
     zb = alloc_rsx(64, RT_PITCH * RT_H, &zoff);
     ddepth = alloc_rsx(64, dpitch * dh, &ddoff);
@@ -194,20 +201,22 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
         int p, first = (int)b->first + 6;
         uint32_t cnt = b->count;
         if ((uint32_t)first + cnt > MAX_VERTS) break;
-        if (b->has_tex) {
+        if (b->has_tex && !(rdg_dbg & 8)) {
             static const int8_t prog_of[4] = { P_DEC, P_MOD, P_DECA, P_MODA };   /* RD_DECAL, MODULATE, DECAL_ALPHA, MODULATE_ALPHA */
             p = prog_of[b->shading & 3];
         } else p = P_FLAT;
+        if (rdg_dbg & 0x1F0) p = (rdg_dbg & 16) ? P_DA : (rdg_dbg & 32) ? P_DB : (rdg_dbg & 64) ? P_DC : (rdg_dbg & 128) ? P_DD : P_DE;
         use_prog(p);
-        if (b->has_tex) {
+        if (b->has_tex && (!(rdg_dbg & 8) || (rdg_dbg & 16) || (rdg_dbg & 256))) {
             const RDX_TEX* t = &f->tex[b->tex];
             load_tex(t->gpu_off, t->w, t->h, b->bilinear, b->wrap_u, b->wrap_v);
             cur_tex = b->tex;
         }
-        if (b->list == 0) rsxSetDepthFunc(ctx, GCM_NEVER + b->depth_func);
+        if (rdg_dbg & 2) rsxSetDepthFunc(ctx, GCM_ALWAYS);
+        else if (b->list == 0) rsxSetDepthFunc(ctx, GCM_NEVER + b->depth_func);
         else rsxSetDepthFunc(ctx, GCM_GEQUAL);
         rsxSetDepthWriteEnable(ctx, b->zwrite ? GCM_TRUE : GCM_FALSE);
-        if (b->blend) {
+        if (b->blend && !(rdg_dbg & 4)) {
             rsxSetBlendEnable(ctx, GCM_TRUE);
             rsxSetBlendFunc(ctx, sfac(b->src), dfac(b->dst), sfac(b->src), dfac(b->dst));
             rsxSetBlendEquation(ctx, GCM_FUNC_ADD, GCM_FUNC_ADD);

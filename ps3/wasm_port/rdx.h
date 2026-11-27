@@ -65,4 +65,5 @@ int rdx_init(const RDX_HOST* host, const uint32_t* layout);
 /* mem: the wasm module's linear memory (little-endian) */
 void rdx_build(const uint8_t* mem, RDX_FRAME* out, int arena);
 const char* rdx_summary(const RDX_FRAME* f, char* buf, int n);
+extern int rdx_nofog;
 #endif

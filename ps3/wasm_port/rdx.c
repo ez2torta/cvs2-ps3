@@ -140,6 +140,7 @@ static float depth_of(float z) {
 
 static float fog_table[128], fog_density, fog_r, fog_g, fog_b;
 static int fog_on;
+int rdx_nofog;
 static float fog_value(float z) {
     float q = fog_density * z, mm, pos;
     uint32_t bits;
@@ -203,7 +204,7 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
         for (k = 0; k < 128; k++) fog_table[k] = rdf(m, lay[L_FOG] + (uint32_t)k * 4);
         fog_density = rdf(m, lay[L_FOG] + 516);
         { uint32_t c = rd32(m, lay[L_FOG] + 512); fog_r = (float)(c >> 16 & 255) / 255.0f; fog_g = (float)(c >> 8 & 255) / 255.0f; fog_b = (float)(c & 255) / 255.0f; }
-        fog_on = mx != 0.0f;
+        fog_on = mx != 0.0f && !rdx_nofog;
         st->fog_tmax = mx; st->fog_color = rd32(m, lay[L_FOG] + 512); st->fog_density = rdf(m, lay[L_FOG] + 516);
     }
     /* the frame's 1/w range, from every corner with a usable one */

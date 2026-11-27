@@ -9,7 +9,7 @@ python3 /src/ps3/wasm_port/patch_w2c.py w2cr/cvs2-impl.h
 python3 /src/ps3/wasm_port/gen_stubs.py w2cr/cvs2.h /src/ps3/wasm_port/mine.txt > w2cr/stubs.c
 cd w2cr
 for v in rx_vp; do $P/bin/cgcomp -a -v /src/ps3/wasm_port/shaders/$v.asm $v.vpo; python3 /src/ps3/rsxtest/bin2h.py $v.vpo ${v}_vpo > $v.h; done
-for v in rx_fp_flat rx_fp_dec rx_fp_mod rx_fp_moda rx_fp_deca; do $P/bin/cgcomp -a -f /src/ps3/wasm_port/shaders/$v.asm $v.fpo; python3 /src/ps3/rsxtest/bin2h.py $v.fpo ${v}_fpo > $v.h; done
+for v in rx_fp_flat rx_fp_dec rx_fp_mod rx_fp_moda rx_fp_deca rx_fp_dbga rx_fp_dbgb rx_fp_dbgc rx_fp_dbgd rx_fp_dbge; do $P/bin/cgcomp -a -f /src/ps3/wasm_port/shaders/$v.asm $v.fpo; python3 /src/ps3/rsxtest/bin2h.py $v.fpo ${v}_fpo > $v.h; done
 cat > cc.sh <<EOS
 #!/bin/sh
 exec $P/ppu/bin/ppu-gcc -std=gnu99 -O2 -mcpu=cell -mhard-float -mno-altivec -ffp-contract=off -fno-strict-aliasing -DWABT_BIG_ENDIAN=1 -DWASM_RT_USE_MMAP=0 -DWASM_RT_TRAP_HANDLER=cvs2_trap -DWASM_RT_USE_STACK_DEPTH_COUNT=0 -DCVS2_APP -I/src/ps3/wasm_port -I. -include /src/ps3/wasm_bench/stub_ps3/sigjmp_shim.h -I/src/ps3/wasm_bench/stub_ps3 -I. -I$WABT/include -I$W2 -I$P/ppu/include -c "\$1" -o "\$(basename \$1).o"

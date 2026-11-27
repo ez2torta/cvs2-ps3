@@ -204,3 +204,24 @@ Sonda previa del juego completo: `docs/data/wasm2c_probe.md`. Datos arcade del u
 - Verificado en x86: el audio de 4000 frames es idéntico al nativo. El beneficio en la PPU (en orden) no está medido; hay que probarlo en consola.
 - Riesgo: 128 MB de wasm + arenas de texturas de 2×40 MB en los 256 MB de la PS3. Si el log muestra falta de memoria, no usarlo.
 - Un acceso fuera de rango ya no da trampa: da un valor envuelto.
+
+## Resultados en consola real (2026-11-27)
+Primera vez en una PS3 con HEN. La app es "CvS2 Naomi Native" (`CVS2NAT01`); el pkg headless es `CVS2NAT02`.
+
+**Resuelto**
+- **El arranque colgaba en `cvs2_init`** (1 lectura de ROM y nada más). Causa: en big-endian wasm2c guarda la memoria invertida byte a byte (`data_end - addr - n`) y el código del anfitrión (ROM, sonido, listas de render, guardado) asumía el orden normal. Arreglo en `patch_w2c.py`: imagen en orden little-endian y bswap en cada load/store (una instrucción lwbrx/stwbrx). Tras eso `cvs2_init` tarda 0,7 s.
+- El lanzador, las actualizaciones por `patch.bin` (zstd delta), `stage.txt` (parar el arranque en una etapa 1-5), `trace.txt` (latido de `cvs2_init`) y la inicialización del render RSX funcionan.
+- El juego corre a ~60 fps en atracción y menús; el audio suena (cellAudio 48 kHz).
+
+**Hallazgos de render (RSX)**
+- Herramientas de depuración en el mando: L1 cicla modos (1 sin niebla, 2 sin z, 4 sin mezcla, 8 solo programa plano, 16 solo textura, 32 factor de niebla, 64 color de niebla, 128 color base, 256 textura+offset); L2 hace un barrido de 10 modos con captura al final de cada uno; L3+R3 captura. Los nombres de captura llevan el modo (`shot_<frame>_d<modo>_*.ppm`).
+- Textura sola y textura+offset salen idénticas al render del juego, con sprites. El paso final de niebla (`LRP` o `ADD`+`MAD` con `fragment.texcoord[3]`) producía `niebla * (1 + color)`, que veló la imagen aun con el factor de niebla en 0 (modo 32). Causa no aclarada. Por ahora **la niebla está quitada de los shaders**; hay que reintroducirla de otra forma (p. ej. calculada en CPU por vértice).
+- Con mezcla (blend) activa los sprites de los personajes desaparecían; sin mezcla aparecían con cajas negras (las partes transparentes). Por comprobar tras quitar la niebla.
+- Pantalla negra en menús y ranking: se dibujan casi todo con mezcla.
+
+**Rendimiento medido**
+- Atracción/menús: 50-60 fps. En combate 23 fps: `rdx_build` ~28 ms y juego ~10 ms por frame. Es el cuello de botella de F5. Con capturas el juego se pausa (cada captura ~1 s).
+- Audio: se genera por frame, así que por debajo de 60 fps suena lento y con cortes (underruns).
+
+**Apagados de la consola**
+La PS3 se apagó por sí sola en dos ocasiones al lanzar la app normal. En la primera no se había escrito ningún log (ni `launcher.txt`); en la segunda tampoco hay conclusión. Sin causa confirmada: puede ser consumo/calor, HEN o el arranque; conviene probar con la consola fría y vigilar la temperatura. Dos cuelgues anteriores se debieron al bucle de `cvs2_init`, ya corregido.

@@ -99,7 +99,7 @@ static void wait_flip(void) {
 
 /* pad -> the board's bits (JVS): square B1, triangle B2, R1 B3, cross B4, circle B5, R2 B6, start START, select coin */
 static padInfo pinfo;
-static int pad_coin, pad_shot;
+static int pad_coin, pad_shot, pad_dbg, pad_sweep;
 static uint32_t pad_bits(int port) {
     padData d;
     uint32_t m = 0;
@@ -112,7 +112,12 @@ static uint32_t pad_bits(int port) {
     if (d.BTN_CIRCLE) m |= 0x0020; if (d.BTN_R2) m |= 0x0010; if (d.BTN_START) m |= 0x8000;
     if (port == 0) {
         static int pc, ps;
+        static int pl1, pl2;
         int sel = d.BTN_SELECT, both = d.BTN_L3 && d.BTN_R3;
+        if (d.BTN_L1 && !pl1) pad_dbg = 1;
+        pl1 = d.BTN_L1;
+        if (d.BTN_L2 && !pl2) pad_sweep = 1;
+        pl2 = d.BTN_L2;
         if (sel && !pc) pad_coin = 1;
         pc = sel;
         if (both && !ps) pad_shot = 1;
@@ -220,6 +225,28 @@ static void audio_push(const uint8_t* le, uint32_t n) {
     a_pushed++;
 }
 
+/* heartbeat: every 5 s, where cvs2_init is (counters of the host's calls), into trace.txt; stops when the game is up */
+extern volatile uint32_t tr_create, tr_restart, tr_switch, tr_last_to, tr_rom_off, tr_rom_size;
+static volatile int hb_stop;
+static sys_ppu_thread_t hb_thread;
+static void hb_run(void* arg) {
+    uint32_t n = 0;
+    (void)arg;
+    while (!hb_stop) {
+        FILE* f;
+        sysUsleep(5000000);
+        if (hb_stop) break;
+        f = fopen(USR "trace.txt", "a");
+        if (f) {
+            fprintf(f, "t=%us rom_reads=%u (ultima off=%u size=%u) coro: crear=%u reiniciar=%u switch=%u (a id %u)\n",
+                    (unsigned)(++n * 5), (unsigned)rom_reads, (unsigned)tr_rom_off, (unsigned)tr_rom_size, (unsigned)tr_create,
+                    (unsigned)tr_restart, (unsigned)tr_switch, (unsigned)tr_last_to);
+            fclose(f);
+        }
+    }
+    sysThreadExit(0);
+}
+
 static int shots_done;
 static void save_ppm(const char* name, const uint8_t* mem_or_null, const uint32_t* px, uint32_t w, uint32_t h, uint32_t pitch_words, int le_raw) {
     char path[160], hd[32];
@@ -248,21 +275,26 @@ static void save_ppm(const char* name, const uint8_t* mem_or_null, const uint32_
 int main(void) {
     static const char* roms[] = { "/dev_usb000/SNKGD_SL.BIN", "/dev_usb001/SNKGD_SL.BIN", USR "SNKGD_SL.BIN",
         "/dev_hdd0/tmp/SNKGD_SL.BIN", "/dev_hdd0/SNKGD_SL.BIN" };
-    static const unsigned shot_frames[] = { 900, 1800, 3600, 3640, 3700 };
+    static const unsigned shot_frames[] = { 3600 };
     static char press[512] = "1000:start";
     static RDX_FRAME rf;
     unsigned f, k;
-    int autoplay = 1;
+    int autoplay = 1, stage = 9;
     uint64_t t_start, tg, tb, td, tw;
     double sg = 0, sb = 0, sd = 0, sw = 0, wmax = 0, ss = 0;
     uint32_t lay[L_WORDS];
     int pending_shot = -1;
+    uint32_t pend_dbg = 0;
     char sb_[512];
     for (k = 1500; k <= 2580; k += 120) { char b[32]; snprintf(b, sizeof b, ",%u:b1", k); strcat(press, b); }
     setenv("CVS2_PRESS", press, 1);
     logf1 = fopen(USR "cvs2_rsx.txt", "w");
     logf2 = fopen("/dev_hdd0/tmp/cvs2_rsx.txt", "w");
     say("cvs2 arcade: wasm2c + RSX (F3)");
+    /* stage.txt (one digit) stops the start at a step, to find what hangs: 1 memory+ROM, 2 video+audio, 3 module
+       instantiated, 4 cvs2_init, 5 render ready; no file: everything */
+    { FILE* t = fopen(USR "stage.txt", "rb"); if (t) { int c = fgetc(t); fclose(t); if (c >= '1' && c <= '9') stage = c - '0'; sayf("stage.txt: etapa %d", stage); } }
+#define STAGE_STOP(n) do { if (stage == (n)) { sayf("etapa %d ok: fin", (n)); return 0; } } while (0)
     { FILE* t = fopen(USR "noauto.txt", "rb"); if (t) { fclose(t); autoplay = 0; say("autoplay desactivado (noauto.txt)"); } }
     {
         void* p = malloc(120u << 20);
@@ -281,6 +313,7 @@ int main(void) {
         at.attr_protocol = SYS_SEM_ATTR_PROTOCOL; at.attr_pshared = SYS_SEM_ATTR_PSHARED;
         sysSemCreate(&main_coro.sem, &at, 0, 1);
     }
+    STAGE_STOP(1);
     sysUtilRegisterCallback(0, sysutil_cb, NULL);
     if (video_init() != 0) return 3;
     ioPadInit(7);
@@ -289,12 +322,21 @@ int main(void) {
         if (rc == 0 && sysThreadCreate(&a_thread, audio_thread, NULL, 800, 0x10000, THREAD_JOINABLE, "audio") == 0) { a_ok = 1; say("audio: cellAudio 48 kHz abierto"); }
         else sayf("audio: no disponible (%d): sin sonido", rc);
     }
+    STAGE_STOP(2);
     t_start = now_tb();
+    say("modulo: instanciando");
     wasm_rt_init();
     wasm2c_cvs2_instantiate(&inst, &env_i, &wasi_i);
+    say("modulo: _initialize");
     w2c_cvs2_0x5Finitialize(&inst);
+    say("modulo: listo");
     main_coro.wsp = inst.w2c_0x5F_stack_pointer;
+    STAGE_STOP(3);
+    { FILE* f = fopen(USR "trace.txt", "w"); if (f) { fputs("heartbeat de cvs2_init\n", f); fclose(f); } }
+    sysThreadCreate(&hb_thread, hb_run, NULL, 900, 0x4000, THREAD_JOINABLE, "hb");
     if (w2c_cvs2_cvs2_init(&inst) != 0) { say("cvs2_init fallo"); return 2; }
+    hb_stop = 1;
+    STAGE_STOP(4);
     sayf("juego listo en %.2f s", ms_since(t_start) / 1000.0);
     {
         u32 lp = w2c_cvs2_malloc(&inst, 4 * L_WORDS);
@@ -304,6 +346,7 @@ int main(void) {
         sayf("layout: frame=%u tri=%u state=%u", lay[L_FRAME], lay[L_TRI_SIZE], lay[L_STATE_SIZE]);
     }
     if (rdg_init(gctx, dw, dh, dpitch, lay, say) != 0) { say("rdg_init fallo: sin render"); return 4; }
+    STAGE_STOP(5);
     say("bucle");
     {
         int cur = 0;
@@ -317,7 +360,28 @@ int main(void) {
             if (pad_coin) { coin = 1; pad_coin = 0; }
             for (k = 0; k < sizeof shot_frames / sizeof shot_frames[0]; k++) if (shot_frames[k] == f) shot = 1;
             if (pad_shot) { shot = 1; pad_shot = 0; }
-            if (shots_done >= 14) shot = 0;
+            {
+                /* L2: every debug mode for 40 frames each, a capture at the end of each */
+                static const uint32_t sw[] = { 0, 1, 2, 4, 8, 16, 32, 64, 128, 256 };
+                static int sw_on; static unsigned sw_f0;
+                if (pad_sweep) { pad_sweep = 0; sw_on = 1; sw_f0 = f; shots_done = 0; say("barrido de depuracion: 10 modos x 40 frames"); }
+                if (sw_on) {
+                    unsigned i = (f - sw_f0) / 40, r = (f - sw_f0) % 40;
+                    if (i >= sizeof sw / sizeof sw[0]) { sw_on = 0; rdg_dbg = 0; rdx_nofog = 0; say("barrido terminado"); }
+                    else {
+                        if (r == 0) { rdg_dbg = sw[i]; rdx_nofog = rdg_dbg & 1; sayf("barrido: modo %u desde el frame %u", rdg_dbg, f); }
+                        if (r == 39) shot = 1;
+                    }
+                }
+            }
+            if (pad_dbg) {
+                static const uint32_t presets[] = { 0, 1, 2, 4, 8, 3, 5, 9, 16, 32, 64, 128, 256 };
+                static unsigned pi;
+                pad_dbg = 0; pi = (pi + 1) % (sizeof presets / sizeof presets[0]);
+                rdg_dbg = presets[pi]; rdx_nofog = rdg_dbg & 1;
+                sayf("depuracion: modo %u (1 sin niebla, 2 sin prueba de z, 4 sin mezcla, 8 plano) desde el frame %u", rdg_dbg, f);
+            }
+            if (shots_done >= 40) shot = 0;
             w2c_cvs2_cvs2_input(&inst, p1, p2, coin, 0);
             tg = now_tb();
             w2c_cvs2_cvs2_frame(&inst, 2 | shot);
@@ -338,9 +402,9 @@ int main(void) {
                 /* the game's own picture, now; the RSX ones when the GPU has finished (next frame) */
                 u32 fb = w2c_cvs2_cvs2_fb(&inst);
                 char nm[48];
-                snprintf(nm, sizeof nm, "shot_%05u_soft.ppm", f);
+                snprintf(nm, sizeof nm, "shot_%05u_d%u_soft.ppm", f, (unsigned)rdg_dbg);
                 save_ppm(nm, MEM, (const uint32_t*)(MEM + fb), 640, 480, 640, 1);
-                pending_shot = (int)f;
+                pending_shot = (int)f; pend_dbg = rdg_dbg;
             }
             w2c_cvs2_cvs2_rd_begin(&inst);
             tw = now_tb();
@@ -355,9 +419,9 @@ int main(void) {
                 while (gcmGetFlipStatus() != 0 && n++ < 20000) usleep(200);
                 {
                     char nm[48];
-                    snprintf(nm, sizeof nm, "shot_%05d_rt.ppm", pending_shot);
+                    snprintf(nm, sizeof nm, "shot_%05d_d%u_rt.ppm", pending_shot, (unsigned)pend_dbg);
                     save_ppm(nm, NULL, rdg_rt(), 640, 480, 640, 0);
-                    snprintf(nm, sizeof nm, "shot_%05d_disp.ppm", pending_shot);
+                    snprintf(nm, sizeof nm, "shot_%05d_d%u_disp.ppm", pending_shot, (unsigned)pend_dbg);
                     save_ppm(nm, NULL, fbuf[cur], dw, dh, dpitch / 4, 0);
                     sayf("captura %d guardada (soft, rt, disp)", pending_shot);
                     shots_done++;

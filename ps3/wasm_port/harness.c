@@ -32,6 +32,9 @@ static struct w2c_wasi__snapshot__preview1 wasi_i;
 static FILE* rom;
 static uint32_t rom_size;
 static uint64_t rom_reads;
+/* trace counters, read by the heartbeat thread of the app (trace.txt) */
+volatile uint32_t tr_create, tr_restart, tr_switch, tr_last_to, tr_rom_off, tr_rom_size;
+
 
 #define MEM (inst.w2c_memory.data)
 
@@ -84,6 +87,7 @@ u32 w2c_env_coro_self(struct w2c_env* i) { (void)i; return id_of(cur); }
 u32 w2c_env_coro_create(struct w2c_env* i, u32 fn, u32 arg, u32 stack) {
     coro* c = calloc(1, sizeof *c);
     (void)i;
+    tr_create++;
     c->wsize = stack ? stack : 65536;
     c->wbase = w2c_cvs2_malloc(&inst, c->wsize);
     c->wsp = c->wbase + c->wsize;
@@ -94,6 +98,7 @@ u32 w2c_env_coro_create(struct w2c_env* i, u32 fn, u32 arg, u32 stack) {
 void w2c_env_coro_restart(struct w2c_env* i, u32 id, u32 fn, u32 arg) {
     coro* c = of_id(id);
     (void)i;
+    tr_restart++;
     c->fn = fn, c->arg = arg;
     c->wsp = c->wbase + c->wsize;
     c->restart = 1;                     /* seen when it is next switched to, if it already ran */
@@ -112,6 +117,7 @@ void w2c_env_coro_delete(struct w2c_env* i, u32 id) {
 void w2c_env_coro_switch(struct w2c_env* i, u32 id) {
     coro* to = of_id(id), *from = cur;
     (void)i;
+    tr_switch++; tr_last_to = id;
     from->wsp = inst.w2c_0x5F_stack_pointer;
     inst.w2c_0x5F_stack_pointer = to->wsp;
     cur = to;
@@ -241,7 +247,10 @@ void w2c_env_host_throw(struct w2c_env* i, u32 id) {
 /* ---- the host ---- */
 u32 w2c_env_host_rom_read(struct w2c_env* i, u32 offset, u32 dst, u32 size) {
     (void)i;
-    rom_reads++;
+    rom_reads++; tr_rom_off = offset; tr_rom_size = size;
+#ifndef __PPU__
+    if (getenv("CVS2_ROMLOG")) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); fprintf(stderr, "rom %llu off=%u size=%u t=%.1f ms\n", (unsigned long long)rom_reads, offset, size, ts.tv_sec * 1e3 + ts.tv_nsec / 1e6); }
+#endif
     if ((uint64_t)offset + size > rom_size) return 0;
     if (dst + (uint64_t)size > inst.w2c_memory.size) return 0;
     fseek(rom, offset, SEEK_SET);
@@ -361,6 +370,24 @@ static FILE* logf;
 static uint64_t now_tb(void) { return __builtin_ppc_get_timebase(); }
 SYS_PROCESS_PARAM(1001, 0x100000)
 
+static volatile int hb2_stop;
+static void hb2_run(void* arg) {
+    uint32_t n = 0;
+    (void)arg;
+    while (!hb2_stop) {
+        FILE* f;
+        sysUsleep(5000000);
+        if (hb2_stop) break;
+        f = fopen("/dev_hdd0/tmp/cvs2_w2c_trace.txt", "a");
+        if (f) {
+            fprintf(f, "t=%us rom_reads=%u (ultima off=%u size=%u) coro: crear=%u reiniciar=%u switch=%u (a id %u)\n", (unsigned)(++n * 5),
+                    (unsigned)rom_reads, (unsigned)tr_rom_off, (unsigned)tr_rom_size, (unsigned)tr_create, (unsigned)tr_restart,
+                    (unsigned)tr_switch, (unsigned)tr_last_to);
+            fclose(f);
+        }
+    }
+    sysThreadExit(0);
+}
 int main(void) {
     static const char* roms[] = { "/dev_usb000/SNKGD_SL.BIN", "/dev_usb001/SNKGD_SL.BIN",
         "/dev_hdd0/game/CVS2NAT01/USRDIR/SNKGD_SL.BIN", "/dev_hdd0/tmp/SNKGD_SL.BIN", "/dev_hdd0/SNKGD_SL.BIN" };
@@ -384,11 +411,16 @@ int main(void) {
         sysSemCreate(&main_coro.sem, &at, 0, 1);
     }
     t0 = now_tb();
+    LOG("rom %u bytes; instanciando el modulo\n", rom_size);
     wasm_rt_init();
     wasm2c_cvs2_instantiate(&inst, &env_i, &wasi_i);
+    LOG("instanciado (memoria %u bytes); _initialize\n", (unsigned)inst.w2c_memory.size);
     w2c_cvs2_0x5Finitialize(&inst);
+    LOG("_initialize listo; cvs2_init\n");
     main_coro.wsp = inst.w2c_0x5F_stack_pointer;
+    { static sys_ppu_thread_t hbt; sysThreadCreate(&hbt, hb2_run, NULL, 900, 0x4000, THREAD_JOINABLE, "hb"); }
     if (w2c_cvs2_cvs2_init(&inst) != 0) { LOG("cvs2_init failed\n"); return 2; }
+    hb2_stop = 1;
     t_init = (now_tb() - t0) / TB_HZ;
     LOG("init %.2f s, rom %u bytes\n", t_init, rom_size);
     {

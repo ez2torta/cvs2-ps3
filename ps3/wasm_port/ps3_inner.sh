@@ -17,9 +17,9 @@ ls cvs2_*.c | grep -v impl > list.txt; echo stubs.c >> list.txt; echo /src/ps3/w
 xargs -P8 -n1 ./cc.sh < list.txt
 $P/ppu/bin/ppu-gcc *.o -L$P/ppu/lib -lsysmodule -lsysutil -lrt -lm -o ../cvs2_w2c_ps3.elf
 cd .. && ls -la cvs2_w2c_ps3.elf && $P/bin/sprxlinker cvs2_w2c_ps3.elf && rm -rf pkgg && mkdir -p pkgg/USRDIR
-$P/bin/make_self_npdrm cvs2_w2c_ps3.elf pkgg/USRDIR/EBOOT.BIN UP0001-CVS2NAT01_00-0000000000000000
+$P/bin/make_self_npdrm cvs2_w2c_ps3.elf pkgg/USRDIR/EBOOT.BIN UP0001-CVS2NAT02_00-0000000000000000
 $P/bin/fself cvs2_w2c_ps3.elf pkgg/USRDIR/RELOAD.SELF
-$P/bin/sfo --title 'CvS2 Naomi (headless)' --appid CVS2NAT01 -f $P/bin/sfo.xml pkgg/PARAM.SFO
+$P/bin/sfo --title 'CvS2 Naomi (headless)' --appid CVS2NAT02 -f $P/bin/sfo.xml pkgg/PARAM.SFO
 cp $P/bin/ICON0.PNG pkgg/ICON0.PNG
-$P/bin/pkg --contentid UP0001-CVS2NAT01_00-0000000000000000 pkgg/ cvs2_arcade_w2c.pkg
+$P/bin/pkg --contentid UP0001-CVS2NAT02_00-0000000000000000 pkgg/ cvs2_arcade_w2c.pkg
 ls -la cvs2_arcade_w2c.pkg
