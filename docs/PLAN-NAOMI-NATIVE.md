@@ -237,3 +237,9 @@ La PS3 se apagó por sí sola en dos ocasiones al lanzar la app normal. En la pr
 - Causa del negro: los shaders que combinaban dos interpolantes en una instrucción (color base + offset) daban negro en la RSX tras pasar a vértices de 36 bytes. Se arregló copiando cada interpolante a un registro temporal antes de combinarlos. Con eso se ve todo por defecto: intro, menús, selección y combate.
 - Observado por el usuario: el combate va algo más lento de lo normal, según la carga del stage (mejor con los fondos giratorios de los super finish); el resto va muy bien. Tras el segundo stage del modo arcade la PS3 se colgó y hubo que reiniciarla (causa por investigar con los logs).
 - Pendiente: niebla, mezcla/translúcidos (revisar), rendimiento en combate (juego ~10 ms + build 6-9 ms), el cuelgue tras el segundo stage.
+
+## Sesion del 2026-11-27 (parches 12 a 23)
+- Render RSX correcto de intro a combate; la intro ya no tiene hipo (era una captura fija mia, quitada en el parche 23).
+- Cache de texturas entre frames (una arena de 40 MB vaciada solo al llenarse) y contadores nuevos en el log (ROM, guardado, corrutinas, `tex_fail`).
+- Abierto: en algunos stages (Aomori, London) la PS3 carga el stage sin ~100 texturas y con un parón de ~20 s; en x86 se ve completo.
+  Causa sin confirmar: ver `docs/PLAN-CAUSA-TEXTURAS-STAGE.md` (primero comprobar la ROM de la PS3 por rangos de CRC).
