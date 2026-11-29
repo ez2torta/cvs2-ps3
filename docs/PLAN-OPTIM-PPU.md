@@ -128,6 +128,14 @@ Con `CVS2_FIXEDMEM=134217728` en el entorno de `patch_w2c.py`:
 - Velocidad: 60.000 frames en 5,1-5,2 s frente a 7,9-8,6 s (~37 % menos). En la PPU la proporción será otra: hay que
   medirlo en consola.
 
+## Resultados en la PS3 (2026-11-29, release 24, modo arcade, ~50.000 frames)
+
+- Arranca con el .bss de 128 MB; `ritmo del juego: 59.79` en el log.
+- Memoria wasm plana en 112 MB, 0 crecimientos rechazados; sin lecturas de ROM tras la carga; `tex_fail` 0 al final.
+- Dos stages jugados sin quedarse pegado. Combate pesado: juego 5,6-6,1 ms, build 3,6-3,9 ms, 3,7-4,6 ms de margen en la
+  espera del flip; 59,5-60 fps con unos 85 frames repetidos en 14 min (el pacer de 59,79).
+- Antes: juego 8,4-9,8 ms, 52-58 fps. Quedan tramos de 50-52 fps al principio (menus y primeros combates, juego 11-12 ms).
+
 ## Pasos siguientes (no incluidos en esta tanda)
 
 3. `rdx_build` sin stalls *load-hit-store*: rango de z con enteros; `depth_of` y la proyección al vertex program; culling
