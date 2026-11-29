@@ -108,6 +108,7 @@ static int pad_coin, pad_shot, pad_dbg, pad_sweep;
 static IN_PROFILE prof[2];
 static IN_STATE in_st[2];
 static CFG cfg;
+static int dbg;      /* debug hotkeys and the detailed log: the menu's option or a debug.txt in USRDIR */
 static int pad_raw(int port, PAD_RAW* r) {
     padData d;
     memset(r, 0, sizeof *r);
@@ -128,9 +129,9 @@ static uint32_t pad_bits(int player) {
     pad_raw(cfg.pad[player], &r);
     in_step(&in_st[player], &prof[player], &r, &o);
     if (o.events[HK_COIN]) pad_coin = 1;
-    if (o.events[HK_SHOT]) pad_shot = 1;
-    if (o.events[HK_DEBUG]) pad_dbg = 1;
-    if (o.events[HK_SWEEP]) pad_sweep = 1;
+    if (dbg && o.events[HK_SHOT]) pad_shot = 1;
+    if (dbg && o.events[HK_DEBUG]) pad_dbg = 1;
+    if (dbg && o.events[HK_SWEEP]) pad_sweep = 1;
     return o.jvs;
 }
 
@@ -417,6 +418,8 @@ int main(void) {
         }
         sayf("controles: 1P %s (mando %d), 2P %s (mando %d); autoplay %d, modelos RSX %d, sonido en hilo %d", prof[0].name, cfg.pad[0] + 1, prof[1].name, cfg.pad[1] + 1, cfg.autoplay, cfg.gputl, cfg.snd_thread);
         autoplay = cfg.autoplay;
+        { FILE* t = fopen(USR "debug.txt", "rb"); int has = t != NULL; if (t) fclose(t); dbg = cfg.debug || has; }
+        sayf("depuracion: %s", dbg ? "si (atajos y registro detallado)" : "no");
     }
     {
         int rc = audio_open();
@@ -433,8 +436,8 @@ int main(void) {
     say("modulo: listo");
     main_coro.wsp = inst.w2c_0x5F_stack_pointer;
     STAGE_STOP(3);
-    { FILE* f = fopen(USR "trace.txt", "w"); if (f) { fputs("heartbeat de cvs2_init\n", f); fclose(f); } }
-    sysThreadCreate(&hb_thread, hb_run, NULL, 900, 0x4000, THREAD_JOINABLE, "hb");
+    if (dbg) { FILE* f = fopen(USR "trace.txt", "w"); if (f) { fputs("heartbeat de cvs2_init\n", f); fclose(f); } }
+    if (dbg) sysThreadCreate(&hb_thread, hb_run, NULL, 900, 0x4000, THREAD_JOINABLE, "hb");
     if (w2c_cvs2_cvs2_init(&inst) != 0) { say("cvs2_init fallo"); return 2; }
     hb_stop = 1;
     STAGE_STOP(4);
@@ -499,8 +502,8 @@ int main(void) {
             {
                 /* remote trigger: an empty shot.txt in USRDIR makes 4 captures, 10 frames apart */
                 static int burst;
-                if (auto_last && f == auto_last + 300) { burst = 2; shot_lite = 1; shots_done = 0; auto_last = 0; sayf("captura automatica tras la parada (frame %u)", f); }
-                if (f % 30 == 15) { FILE* t = fopen(USR "shot.txt", "rb"); if (t) { fclose(t); remove(USR "shot.txt"); burst = 4; shot_lite = 0; shots_done = 0; say("captura remota pedida (shot.txt)"); } }
+                if (dbg && auto_last && f == auto_last + 300) { burst = 2; shot_lite = 1; shots_done = 0; auto_last = 0; sayf("captura automatica tras la parada (frame %u)", f); }
+                if (dbg && f % 30 == 15) { FILE* t = fopen(USR "shot.txt", "rb"); if (t) { fclose(t); remove(USR "shot.txt"); burst = 4; shot_lite = 0; shots_done = 0; say("captura remota pedida (shot.txt)"); } }
                 if (burst > 0 && f % 10 == 0) { shot = 1; burst--; }
             }
             {
@@ -578,8 +581,9 @@ int main(void) {
             }
             cur ^= 1;
             nflip++;
-            if (f % 30 == 29) { char tk[48]; snprintf(tk, sizeof tk, "tick %u", f + 1); say(tk); }
-            if (f % 120 == 119) {
+            if (dbg && f % 30 == 29) { char tk[48]; snprintf(tk, sizeof tk, "tick %u", f + 1); say(tk); }
+            if (f % 120 == 119 && !dbg) { sg = sb = sd = sw = wmax = ss = sj = 0; sn_ms = 0; t_loop = now_tb(); }
+            else if (f % 120 == 119) {
                 double el = ms_since(t_loop);
                 sayf("frames %u: %.1f fps | repetidos %u | juego %.2f ms | sonido %.2f (en su hilo, espera %.2f) | build %.2f | gpu-submit %.2f | espera flip %.2f (max %.1f)", f + 1,
                      120.0 * 1000.0 / el, repeats, sg / 120, sn_ms / 120, sj / 120, sb / 120, sd / 120, sw / 120, wmax);
@@ -588,7 +592,7 @@ int main(void) {
                 { static uint64_t pr, pb; sayf("rom: %u lecturas, %.1f MB, %.1f ms (max %.1f ms)", (unsigned)(rom_reads - pr), (double)(rom_bytes - pb) / 1048576.0, rom_ms_acc, rom_ms_max); pr = rom_reads; pb = rom_bytes; rom_ms_acc = 0; rom_ms_max = 0; { static uint32_t pc, pr_, ps_; sayf("coro: +%u crear, +%u reiniciar, +%u switch; tex_fail %u", (unsigned)(tr_create - pc), (unsigned)(tr_restart - pr_), (unsigned)(tr_switch - ps_), (unsigned)tfail_acc); pc = tr_create; pr_ = tr_restart; ps_ = tr_switch; tfail_acc = 0; } if (sv_n) { sayf("guardado: %u escrituras, %.1f ms", (unsigned)sv_n, sv_ms); sv_n = 0; sv_ms = 0; } }
                 sg = sb = sd = sw = wmax = ss = sj = 0; sn_ms = 0; t_loop = now_tb();
             }
-            if (f % 600 == 599 || f == 1 || f == 1000 || f == 1500) {
+            if (dbg && (f % 600 == 599 || f == 1 || f == 1000 || f == 1500)) {
                 say(rdx_summary(&rf, sb_, sizeof sb_));
                 rdg_stats(sb_, sizeof sb_);
                 say(sb_);

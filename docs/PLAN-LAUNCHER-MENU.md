@@ -197,4 +197,5 @@ título del pkg (`PARAM.SFO`) cambia solo con un pkg nuevo.
     hilo propio, restaurar.
   - Las portadas las toma la app sola de la copia del usuario (frames 300 y 2250 del autoplay, si faltan), sin distribuir imágenes de nadie.
   - Prueba en PC: `tests/menu_shot.c` (mando simulado, capturas PPM del menú).
+- **Depuración opcional (release 31)**: opción "Depuración (atajos y registro)", apagada por defecto (`depuracion=` en `config.ini`; `debug.txt` en USRDIR la fuerza). Apagada: L3+R3 (captura), modos y barrido no hacen nada (la moneda sigue en SELECT), y no hay registro periódico (ticks, fps, memoria, audio, ROM), ni hilo de latido, ni `trace.txt`, ni `shot.txt` remoto. Las líneas de arranque y los errores siguen en `cvs2_rsx.txt`.
 - Pendiente: probar en consola; menú dentro del juego (F4); idioma (por ahora solo español); mandos con mapeos distintos a DualShock.

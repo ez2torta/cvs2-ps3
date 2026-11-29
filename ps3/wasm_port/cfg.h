@@ -9,6 +9,7 @@ typedef struct {
     int autoplay;           /* the first 3000 frames play themselves to the Ratio Match */
     int gputl;              /* the RSX turns and lights the models (the release 28 experiment) */
     int snd_thread;         /* the sound in a thread of its own */
+    int debug;              /* debug hotkeys (captures, modes) and the detailed text log; off by default */
 } CFG;
 #define PROF_MAX_CUSTOM 24
 void cfg_set_dir(const char* dir);          /* where the files are (with the trailing slash) */
