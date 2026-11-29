@@ -12,9 +12,10 @@ Fecha: 2026-11-29. Estado: **solo plan, sin código**. Relacionado: `docs/PLAN-O
 3. Créditos: el nombre del autor de este port (**Tortita / ONTortita**, GitHub `ez2torta`), y el de las personas y repositorios que lo
    inspiraron: **Rukus** (https://x.com/Old_Man_Rukus) y el repositorio del código fuente de CvS2 para Dreamcast/Naomi
    (`gibletto/cvs2-naomi-dc`, AGPL).
-4. **Perfiles de controles**: unos de fábrica entre los que se elige, y perfiles propios con nombre que se escriben, se guardan y se
+4. **Selector independiente para el jugador 1 y el jugador 2** (lo más importante de todo el menú, ver la sección siguiente).
+5. **Perfiles de controles**: unos de fábrica entre los que se elige, y perfiles propios con nombre que se escriben, se guardan y se
    reutilizan en otras ocasiones.
-5. Una pantalla de bienvenida con una foto del juego que explique qué es esto: *Capcom vs. SNK 2 Millionaire Fighting 2001*, la
+6. Una pantalla de bienvenida con una foto del juego que explique qué es esto: *Capcom vs. SNK 2 Millionaire Fighting 2001*, la
    versión **Naomi (arcade) japonesa**.
 
 ## Cómo está hoy
@@ -27,6 +28,24 @@ Fecha: 2026-11-29. Estado: **solo plan, sin código**. Relacionado: `docs/PLAN-O
 - `autoplay` está en 1: durante los primeros 3.000 frames la app pulsa botones sola para pasar la pantalla de monedas. Para un
   release debería ser una opción del menú (apagada por defecto).
 - El launcher instalado (`ps3/launcher/launcher.c`, el EBOOT) solo aplica parches y lanza `game.self`. No tiene gráficos ni mando.
+
+## Prioridad 1: el 1P y el 2P se configuran por separado
+
+Cada jugador tiene **su propio selector, su propio perfil y sus propios sticks**; nada es compartido por defecto:
+
+- La pantalla de bienvenida muestra **dos filas**: `1P  ◄ Arcade con stick ►` y `2P  ◄ Pad de pelea 6 botones ►`. Con izquierda y derecha se
+  cambia el perfil de esa fila sin afectar a la otra. Editar, crear, renombrar, duplicar y borrar se hacen sobre el perfil de la fila
+  elegida.
+- Un perfil lleva todo lo de un jugador: vínculos de botones, atajos, y los sticks (como cruceta o no, cuál, zona muerta, 4 u 8 direcciones).
+  Por eso 1P y 2P pueden tener disposiciones, sticks y zonas muertas totalmente distintos (dos personas con dos mandos distintos).
+- `config.ini` guarda `p1.perfil=...` y `p2.perfil=...` por separado; los perfiles propios viven en una sola carpeta y cualquiera de los
+  dos jugadores puede usar cualquiera. "Copiar el perfil del otro jugador" es un botón de comodidad, no una dependencia: después de
+  copiar, cada uno queda independiente.
+- Asignación del mando: cada jugador elige además qué mando físico usa (mando 1, mando 2, ... hasta lo que haya conectado), por si el
+  que está en el puerto 0 no es el del jugador 1. Por defecto 1P = mando 1 y 2P = mando 2. Si falta un mando se avisa en su fila.
+- Los atajos (moneda, captura, menú) se declaran por jugador: cada perfil tiene los suyos, y una moneda o una captura pedidas por el
+  mando del 2P valen igual.
+- Prueba en vivo en la misma pantalla: cada fila muestra qué botones y direcciones se activan en ese mando en ese momento.
 
 ## Decisión: dónde vive el menú
 
@@ -82,8 +101,9 @@ Los archivos sueltos de hoy se leen una vez y se migran (o siguen valiendo como 
   acentuadas del español: ñ, á, é, í, ó, ú, ¡, ¿) y se muestra con el camino de pantalla existente (`rdg_show_image`: el cuadro sobre
   el display). Nada de texturas ni programas nuevos en el RSX.
 - Navegación: cruceta o stick izquierdo, X/O aceptar y cancelar (como el juego), START arranca.
-- **Pantalla de bienvenida**: una foto del juego a la izquierda (la portada o la pantalla de título) y a la derecha qué es: "Capcom vs.
-  SNK 2 Millionaire Fighting 2001, versión Naomi (arcade) japonesa, corriendo de forma nativa en PS3", el perfil activo y "Jugar".
+- **Pantalla de bienvenida**: una foto del juego a la izquierda y a la derecha qué es: "Capcom vs. SNK 2 Millionaire Fighting 2001,
+  versión Naomi (arcade) japonesa, corriendo de forma nativa en PS3, no emulada", la **verificación del ROM** (ver más abajo), las dos filas
+  de selector 1P y 2P, y "Jugar".
 - Pantallas: **Jugar** · **Perfiles** (elegir, crear con nombre, renombrar, duplicar, borrar) · **Controles** (jugador 1, jugador 2) · **Sticks** (por stick: usar como cruceta, zona muerta con barra, prueba
   en vivo que muestra qué direcciones se activan) · **Opciones** (autoplay de arranque, velocidad 59,79/60, idioma, el modelo 3D en el
   RSX cuando esté listo, sonido en hilo propio, captura) · **Créditos** · **Restaurar valores**.
@@ -107,20 +127,38 @@ Las dos imágenes que se propusieron son la pantalla de título del juego (una c
 (arte de Capcom, de un sitio de música). Son material con derechos de terceros: **no se meten en el repositorio ni en el parche**,
 que es público y AGPL. Alternativa que cumple lo pedido:
 
-- La app guarda sola una captura de **su propia** pantalla de título (la del juego que ya está corriendo, sacada del ROM de quien
-  lo usa) como `USRDIR/cover.ppm` la primera vez que llega a ella, y el menú la muestra a partir del arranque siguiente. Sin ella
-  (primera vez) la bienvenida sale con el texto y el logotipo dibujado con la fuente del menú.
+- La app guarda sola capturas de **su propio** juego, sacadas del ROM de quien lo usa, y el menú las muestra desde el arranque siguiente:
+  la **pantalla de título** (el logotipo *Millionaire Fighting 2001* y el aviso de Capcom/SNK 2001) como `USRDIR/cover_title.ppm` y la
+  **pantalla de Ratio Match** (la que distingue esta versión arcade) como `USRDIR/cover_ratio.ppm`. Se toman la primera vez que el juego
+  llega a ellas (por número de frame en la demo, que es determinista, y por el flujo del autoplay inicial), sin que nadie tenga que hacer
+  nada; y hay un atajo "guardar portada" para repetirla a mano. Sin ellas (primera vez) la bienvenida sale con el texto y un recuadro.
+- Esto sirve para dejar claro **qué versión es**: título con *Millionaire Fighting 2001* y Ratio Match = la versión de arcade japonesa de Naomi.
 - Quien quiera otra foto puede dejar un `cover.ppm` o `cover.png` propio en USRDIR (se carga si existe; el PNG con una decodificación
   pequeña de dominio público, tipo `stb_image`).
 - Si se prefiere incluir una imagen en el repositorio, que sea una foto propia (hecha por la autora o el autor) o con permiso.
 
+## Verificación de la versión (sin imágenes de nadie)
+
+Además de la foto, el menú lee la cabecera del ROM (los primeros 0x200 bytes, instantáneo) y la muestra como prueba de qué se está cargando.
+La cabecera del ROM de Naomi que tenemos dice `NAOMI · CAPCOM.,LTD. · CAPCOM VS SNK 2 · JAPAN`. Si coincide, el menú pone "Versión
+verificada: Naomi, Capcom vs. SNK 2, Japón"; si no, avisa con el texto que traiga ("este ROM no es el que el port conoce") pero no
+impide jugar. (Un CRC32 completo del ROM, 152 MB, tardaría varios segundos y se deja como acción opcional en Opciones.)
+
+## El ícono del port
+
+`ps3/launcher/assets/ICON0.PNG` (320×176) se rehízo con `tools/make_icon.py` (arte propio: sin logotipos de Capcom ni de SNK, solo el
+nombre del juego en texto): rótulo "SEGA NAOMI", "CvS2" grande sobre el corte rojo y azul, "MILLIONAIRE FIGHTING 2001", y la franja
+inferior "アーケード日本版 · JAPAN ARCADE" y "NATIVE ON PS3 · NOT EMULATED". Para la consola que ya lo tiene instalado se cambia por
+FTP (`/dev_hdd0/game/CVS2NAT01/ICON0.PNG`, y el XMB lo toma al refrescar); en un pkg nuevo entra con `scripts/release.sh --pkg`. El
+título del pkg (`PARAM.SFO`) cambia solo con un pkg nuevo.
+
 ## Fases
 
-- **F0. Capa de entrada** (sin menú): `input.c` con el modelo de arriba y valores por defecto iguales a los de hoy menos L1/L2/depuración
+- **F0. Capa de entrada** (sin menú), con el estado **por jugador desde el principio** (perfil, sticks y mando asignado de cada uno): `input.c` con el modelo de arriba y valores por defecto iguales a los de hoy menos L1/L2/depuración
   (atajos sin vínculo, accesibles solo por configuración). Los sticks a cruceta con zona muerta. Prueba en x86 con un mando simulado
   (tabla de entradas → bits JVS) y comparación con `pad_bits` actual: mismos bits para los vínculos por defecto.
-- **F1. Lienzo, fuente y menú base**: lienzo, texto, listas, barra, navegación; bienvenida (con `cover.ppm` si existe, y su captura
-  automática), "Jugar" y "Créditos". Capturas del lienzo en PPM
+- **F1. Lienzo, fuente y menú base**: lienzo, texto, listas, barra, navegación; bienvenida con las dos filas de selector 1P/2P, la foto
+  (`cover_title.ppm`, `cover_ratio.ppm` si existen, y su captura automática), la verificación del ROM, "Jugar" y "Créditos". Capturas del lienzo en PPM
   desde x86 para revisar el diseño sin consola. `rdg_show_image` en `rd_rsx.c`.
 - **F2. Controles y sticks**: pantallas de vínculos con captura de botón, turbo, zona muerta con vista previa en vivo.
   Archivos `config.ini` y `perfiles/*.ini` (lectura/escritura y migración de los `.txt`), perfiles de fábrica, perfiles propios con
