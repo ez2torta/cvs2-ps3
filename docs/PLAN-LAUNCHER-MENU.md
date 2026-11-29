@@ -178,3 +178,12 @@ título del pkg (`PARAM.SFO`) cambia solo con un pkg nuevo.
 - Resuelto: el nombre y los enlaces de los créditos, y que el menú sale siempre al arrancar (confirmando el perfil). Sin turbo.
 - Preguntas abiertas: la foto (ver arriba: captura propia automática, o una foto con permiso); las disposiciones exactas de los perfiles
   de fábrica; soporte de teclado USB (no por ahora).
+
+## Estado
+
+- **F0 hecha (2026-11-29)**: `ps3/wasm_port/input.[ch]` (capa portable, estado por jugador: perfil, sticks con zona muerta circular, 4 u 8 direcciones,
+  combinaciones con tiempo, atajos por evento) y `tests/input_test.c` (pasa en el contenedor). `app_ps3.c: pad_bits` ya pasa por ella:
+  tres perfiles de fábrica (0 Arcade = lo de hoy; 1 con el stick izquierdo como cruceta; 2 además L1/L2 = B3/B6), elegibles por jugador con
+  `p1profile.txt` y `p2profile.txt` (un número) hasta que exista el menú. **L1 y L2 ya no son atajos de depuración** (quedan libres; los atajos
+  siguen existiendo en el perfil). Release 29 compilada en `build/release/` (delta 143 KB), sin subir ni probar en consola.
+- Pendiente: F1 (lienzo, fuente, bienvenida con dos filas 1P/2P).

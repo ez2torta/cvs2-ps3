@@ -22,6 +22,7 @@
 #include <sys/process.h>
 #include <rsx/rsx.h>
 #include "rd_rsx.h"
+#include "input.h"
 
 #define USR "/dev_hdd0/game/CVS2NAT01/USRDIR/"
 #define TB_HZ 79800000.0
@@ -98,34 +99,49 @@ static void wait_flip(void) {
     gcmResetFlipStatus();
 }
 
-/* pad -> the board's bits (JVS): square B1, triangle B2, R1 B3, cross B4, circle B5, R2 B6, start START, select coin */
+/* pad -> the board's bits (JVS) through each player's profile (input.c; docs/PLAN-LAUNCHER-MENU.md): by default the arcade layout
+   (square B1, triangle B2, R1 B3, cross B4, circle B5, R2 B6, start START, select coin; L1 and L2 free); p1profile.txt and
+   p2profile.txt in USRDIR hold the number of a factory profile for that player (0 arcade, 1 arcade with the left stick as the d-pad,
+   2 the same with L1 and L2 as B3 and B6) until the menu chooses them */
 static padInfo pinfo;
 static int pad_coin, pad_shot, pad_dbg, pad_sweep;
+static const IN_PROFILE* prof[2];
+static IN_STATE in_st[2];
 static uint32_t pad_bits(int port) {
     padData d;
-    uint32_t m = 0;
-    static uint32_t last[2];
-    if (ioPadGetInfo(&pinfo) != 0 || !pinfo.status[port]) { last[port] = 0; return 0; }
-    if (ioPadGetData((u32)port, &d) != 0) return last[port];
-    if (d.len == 0) return last[port];
-    if (d.BTN_UP) m |= 0x2000; if (d.BTN_DOWN) m |= 0x1000; if (d.BTN_LEFT) m |= 0x0800; if (d.BTN_RIGHT) m |= 0x0400;
-    if (d.BTN_SQUARE) m |= 0x0200; if (d.BTN_TRIANGLE) m |= 0x0100; if (d.BTN_R1) m |= 0x0080; if (d.BTN_CROSS) m |= 0x0040;
-    if (d.BTN_CIRCLE) m |= 0x0020; if (d.BTN_R2) m |= 0x0010; if (d.BTN_START) m |= 0x8000;
-    if (port == 0) {
-        static int pc, ps;
-        static int pl1, pl2;
-        int sel = d.BTN_SELECT, both = d.BTN_L3 && d.BTN_R3;
-        if (d.BTN_L1 && !pl1) pad_dbg = 1;
-        pl1 = d.BTN_L1;
-        if (d.BTN_L2 && !pl2) pad_sweep = 1;
-        pl2 = d.BTN_L2;
-        if (sel && !pc) pad_coin = 1;
-        pc = sel;
-        if (both && !ps) pad_shot = 1;
-        ps = both;
+    PAD_RAW r;
+    IN_OUT o;
+    memset(&r, 0, sizeof r);
+    if (!prof[port]) prof[port] = in_factory(0);
+    if (ioPadGetInfo(&pinfo) == 0 && pinfo.status[port] && ioPadGetData((u32)port, &d) == 0 && d.len != 0) {
+        r.connected = 1;
+        r.lx = (uint8_t)d.ANA_L_H; r.ly = (uint8_t)d.ANA_L_V; r.rx = (uint8_t)d.ANA_R_H; r.ry = (uint8_t)d.ANA_R_V;
+        r.buttons = (d.BTN_UP ? 1u << PI_UP : 0) | (d.BTN_DOWN ? 1u << PI_DOWN : 0) | (d.BTN_LEFT ? 1u << PI_LEFT : 0) | (d.BTN_RIGHT ? 1u << PI_RIGHT : 0)
+            | (d.BTN_CROSS ? 1u << PI_CROSS : 0) | (d.BTN_CIRCLE ? 1u << PI_CIRCLE : 0) | (d.BTN_SQUARE ? 1u << PI_SQUARE : 0) | (d.BTN_TRIANGLE ? 1u << PI_TRIANGLE : 0)
+            | (d.BTN_L1 ? 1u << PI_L1 : 0) | (d.BTN_L2 ? 1u << PI_L2 : 0) | (d.BTN_L3 ? 1u << PI_L3 : 0)
+            | (d.BTN_R1 ? 1u << PI_R1 : 0) | (d.BTN_R2 ? 1u << PI_R2 : 0) | (d.BTN_R3 ? 1u << PI_R3 : 0)
+            | (d.BTN_START ? 1u << PI_START : 0) | (d.BTN_SELECT ? 1u << PI_SELECT : 0);
     }
-    last[port] = m;
-    return m;
+    in_step(&in_st[port], prof[port], &r, &o);
+    if (o.events[HK_COIN]) pad_coin = 1;
+    if (o.events[HK_SHOT]) pad_shot = 1;
+    if (o.events[HK_DEBUG]) pad_dbg = 1;
+    if (o.events[HK_SWEEP]) pad_sweep = 1;
+    return o.jvs;
+}
+static void pad_profiles_load(void) {
+    int pl;
+    for (pl = 0; pl < 2; pl++) {
+        char path[160], buf[16];
+        FILE* fp;
+        int n = 0;
+        snprintf(path, sizeof path, USR "p%dprofile.txt", pl + 1);
+        fp = fopen(path, "r");
+        if (fp) { if (fgets(buf, sizeof buf, fp)) n = atoi(buf); fclose(fp); }
+        if (n < 0 || n >= in_factory_count()) n = 0;
+        prof[pl] = in_factory(n);
+        sayf("controles %dP: perfil %d (%s)", pl + 1, n, prof[pl]->name);
+    }
 }
 
 
@@ -366,6 +382,7 @@ int main(void) {
     sysUtilRegisterCallback(0, sysutil_cb, NULL);
     if (video_init() != 0) return 3;
     ioPadInit(7);
+    pad_profiles_load();
     {
         int rc = audio_open();
         if (rc == 0 && sysThreadCreate(&a_thread, audio_thread, NULL, 800, 0x10000, THREAD_JOINABLE, "audio") == 0) { a_ok = 1; say("audio: cellAudio 48 kHz abierto"); }
