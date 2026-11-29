@@ -60,6 +60,7 @@ static void sysutil_cb(u64 status, u64 param, void* usrdata) {
     if (status == SYSUTIL_EXIT_GAME) { quit_req = 1; say("sysutil: EXIT_GAME recibido"); }
 }
 
+static float disp_aspect = 16.0f / 9.0f;   /* the screen's shape: 4:3 on a CRT or a 4:3 setting, else 16:9 */
 static int video_init(void) {
     videoState st; videoResolution res; videoConfiguration vc;
     void* host = memalign(1024 * 1024, 16u << 20);
@@ -73,7 +74,12 @@ static int video_init(void) {
     vc.resolution = id; vc.format = VIDEO_BUFFER_FORMAT_XRGB; vc.pitch = res.width * 4; vc.aspect = VIDEO_ASPECT_AUTO;
     if (videoConfigure(VIDEO_PRIMARY, &vc, NULL, 0) != 0) { say("rsx: videoConfigure fallo"); return -1; }
     dw = res.width; dh = res.height; dpitch = res.width * 4;
-    sayf("rsx: video %ux%u", dw, dh);
+    {
+        /* the console's own setting says the shape of the screen; with none, the pixels are taken as square */
+        int a = st.displayMode.aspect;
+        disp_aspect = a == VIDEO_ASPECT_4_3 ? 4.0f / 3.0f : a == VIDEO_ASPECT_16_9 ? 16.0f / 9.0f : (float)dw / (float)dh;
+        sayf("rsx: video %ux%u, pantalla %s (aspecto del sistema %d)", dw, dh, disp_aspect < 1.5f ? "4:3" : "16:9", a);
+    }
     gcmSetFlipMode(GCM_FLIP_VSYNC);
     for (i = 0; i < 2; i++) {
         fbuf[i] = rsxMemalign(64, dpitch * dh);
@@ -112,9 +118,11 @@ static CFG cfg;
 static int dbg;      /* debug hotkeys and the detailed log: the menu's option or a debug.txt in USRDIR */
 static int pad_raw(int port, PAD_RAW* r) {
     padData d;
+    static PAD_RAW last[7];     /* a poll with no new data (len 0) or a failed read isn't the pad letting go: the last state holds */
     memset(r, 0, sizeof *r);
     r->lx = r->ly = r->rx = r->ry = 128;
-    if (port < 0 || port > 6 || ioPadGetInfo(&pinfo) != 0 || !pinfo.status[port] || ioPadGetData((u32)port, &d) != 0 || d.len == 0) return 0;
+    if (port < 0 || port > 6 || ioPadGetInfo(&pinfo) != 0 || !pinfo.status[port]) { if (port >= 0 && port <= 6) memset(&last[port], 0, sizeof last[port]); return 0; }
+    if (ioPadGetData((u32)port, &d) != 0 || d.len == 0) { *r = last[port]; return r->connected; }
     r->connected = 1;
     r->lx = (uint8_t)d.ANA_L_H; r->ly = (uint8_t)d.ANA_L_V; r->rx = (uint8_t)d.ANA_R_H; r->ry = (uint8_t)d.ANA_R_V;
     r->buttons = (d.BTN_UP ? 1u << PI_UP : 0) | (d.BTN_DOWN ? 1u << PI_DOWN : 0) | (d.BTN_LEFT ? 1u << PI_LEFT : 0) | (d.BTN_RIGHT ? 1u << PI_RIGHT : 0)
@@ -122,6 +130,7 @@ static int pad_raw(int port, PAD_RAW* r) {
         | (d.BTN_L1 ? 1u << PI_L1 : 0) | (d.BTN_L2 ? 1u << PI_L2 : 0) | (d.BTN_L3 ? 1u << PI_L3 : 0)
         | (d.BTN_R1 ? 1u << PI_R1 : 0) | (d.BTN_R2 ? 1u << PI_R2 : 0) | (d.BTN_R3 ? 1u << PI_R3 : 0)
         | (d.BTN_START ? 1u << PI_START : 0) | (d.BTN_SELECT ? 1u << PI_SELECT : 0);
+    last[port] = *r;
     return 1;
 }
 static uint32_t pad_bits(int player) {
@@ -140,7 +149,7 @@ static uint32_t pad_bits(int player) {
 static int menu_cur, menu_first = 1;
 static int menu_quit(void) { sysUtilCheckCallback(); return quit_req; }
 static void menu_present(const uint32_t* px) {
-    uint32_t w = dh * 4 / 3, x0 = (dw - w) / 2, x, y;
+    uint32_t w = rdg_dst_w(dw, dh), x0 = (dw - w) / 2, x, y;
     static uint32_t xmap[2048];
     uint32_t* dst;
     sysUtilCheckCallback();
@@ -401,6 +410,7 @@ int main(void) {
     ioPadInit(7);
     cfg_set_dir(USR);
     cfg_load(&cfg);
+    rdg_set_layout(disp_aspect, cfg.stretch);
     {
         /* the start menu, before anything of the game loads. nomenu.txt skips it (for testing over FTP) */
         FILE* t = fopen(USR "nomenu.txt", "rb");
@@ -451,7 +461,7 @@ int main(void) {
         sayf("layout: frame=%u tri=%u state=%u", lay[L_FRAME], lay[L_TRI_SIZE], lay[L_STATE_SIZE]);
     }
     if (rdg_init(gctx, dw, dh, dpitch, lay, say) != 0) { say("rdg_init fallo: sin render"); return 4; }
-    if (cfg.frame) {
+    if (cfg.frame && rdg_dst_w(dw, dh) < dw) {
         uint32_t* fp = malloc((size_t)dw * dh * 4);
         if (fp) {
             int used = frame_build(fp, (int)dw, (int)dh, cfg.frame, USR "marco.png");

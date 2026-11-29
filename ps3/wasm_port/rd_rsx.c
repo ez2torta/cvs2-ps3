@@ -35,6 +35,7 @@ enum { P_FLAT, P_DEC, P_MOD, P_MODA, P_DECA, P_DA, P_DB, P_DC, P_DD, P_DE, NP };
 static gcmContextData* ctx;
 static uint32_t dw, dh, dpitch, ddoff;
 static uint32_t* rt; static uint32_t rtoff;
+static float disp_aspect = 16.0f / 9.0f; static int disp_stretch;
 static uint32_t* frame_tex; static uint32_t frame_off; static int frame_on;   /* the side frame: a picture the size of the display, drawn under the game's 4:3 picture */
 
 static uint32_t* zb; static uint32_t zoff;
@@ -396,7 +397,7 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
 
     /* the display: the surface as a texture on a quad, 4:3, centred */
     {
-        uint32_t dst_h = dh, dst_w = (dh * 4u) / 3u, x0, y0 = 0;
+        uint32_t dst_h = dh, dst_w = rdg_dst_w(dw, dh), x0, y0 = 0;
         float cx0, cx1, cy0, cy1;
         RDX_VERT q[6];
         gcmTexture t;
@@ -446,6 +447,14 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
 }
 
 const uint32_t* rdg_rt(void) { return rt; }
+void rdg_set_layout(float aspect, int stretch) { if (aspect > 1.0f) disp_aspect = aspect; disp_stretch = stretch; }
+/* a pixel of the display is as wide as it is tall on a flat 16:9 screen at 1280x720, but a 720x480 mode on a 4:3 CRT has pixels taller than wide:
+   the picture must be 4:3 on the glass, so its width in pixels is dw * (4/3) / the screen's aspect */
+uint32_t rdg_dst_w(uint32_t dw, uint32_t dh) {
+    uint32_t w = disp_stretch ? dw : (uint32_t)((float)dw * (4.0f / 3.0f) / disp_aspect + 0.5f);
+    (void)dh;
+    return w > dw ? dw : w;
+}
 /* the side frame: argb is dw x dh (the display's size), or NULL to take it off; copied into video memory */
 int rdg_set_frame(const uint32_t* argb) {
     if (!argb) { frame_on = 0; return 0; }

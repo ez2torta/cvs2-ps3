@@ -9,6 +9,7 @@ typedef struct {
     int autoplay;           /* the first 3000 frames play themselves to the Ratio Match */
     int gputl;              /* the RSX turns and lights the models (the release 28 experiment) */
     int snd_thread;         /* the sound in a thread of its own */
+    int stretch;            /* the game's picture stretched to the whole screen (default: kept 4:3) */
     int frame;              /* the side frame: 0 off, 1 original art, 2 the user's marco.png */
     int debug;              /* debug hotkeys (captures, modes) and the detailed text log; off by default */
 } CFG;

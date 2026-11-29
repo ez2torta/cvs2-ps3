@@ -13,5 +13,8 @@ int rdg_mesh_make(const uint8_t* mem, uint32_t m);
 void rdg_mesh_free(int id);
 uint32_t rdg_mesh_room(void);
 void rdg_set_cull_flip(int v);
+/* the screen: its physical aspect (4/3 for a CRT, 16/9 for a flat screen) and whether the game's picture is stretched to fill it instead of kept 4:3 */
+void rdg_set_layout(float aspect, int stretch);
+uint32_t rdg_dst_w(uint32_t dw, uint32_t dh);      /* the width in pixels of the game's picture on a dw x dh display */
 int rdg_set_frame(const uint32_t* argb);   /* the side frame (display-sized ARGB), NULL = none */
 #endif
