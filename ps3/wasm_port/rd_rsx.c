@@ -26,8 +26,9 @@
 #include "rx_fp_dbge.h"
 
 enum { P_FLAT, P_DEC, P_MOD, P_MODA, P_DECA, P_DA, P_DB, P_DC, P_DD, P_DE, NP };
-#define RT_W 640
-#define RT_H 480
+static int rt_s = 1;                 /* the surface the game draws on is rt_s times 640x480 (1 or 2): the geometry is in 640x480 units, so it only gets sharper */
+#define RT_W (640 * rt_s)
+#define RT_H (480 * rt_s)
 #define RT_PITCH (RT_W * 4)
 #define MAX_VERTS 140000u
 #define ARENA_BYTES (40u << 20)
@@ -196,8 +197,8 @@ int rdg_init(void* gcm_ctx, uint32_t w, uint32_t h, uint32_t pitch, const uint32
     if (load_fp(P_FLAT, rx_fp_flat_fpo) || load_fp(P_DEC, rx_fp_dec_fpo) || load_fp(P_MOD, rx_fp_mod_fpo) ||
         load_fp(P_MODA, rx_fp_moda_fpo) || load_fp(P_DECA, rx_fp_deca_fpo) ||
         load_fp(P_DA, rx_fp_dbga_fpo) || load_fp(P_DB, rx_fp_dbgb_fpo) || load_fp(P_DC, rx_fp_dbgc_fpo) || load_fp(P_DD, rx_fp_dbgd_fpo) || load_fp(P_DE, rx_fp_dbge_fpo)) { say("rdg: sin memoria para fp"); return -1; }
-    rt = alloc_rsx(64, RT_PITCH * RT_H, &rtoff);
-    zb = alloc_rsx(64, RT_PITCH * RT_H, &zoff);
+    rt = alloc_rsx(64, (640 * rt_s) * 4 * (480 * rt_s), &rtoff);
+    zb = alloc_rsx(64, (640 * rt_s) * 4 * (480 * rt_s), &zoff);
     ddepth = alloc_rsx(64, dpitch * dh, &ddoff);
     if (!rt || !zb || !ddepth) { say("rdg: sin memoria para superficies"); return -1; }
     memset(rt, 0, RT_PITCH * RT_H);
@@ -447,6 +448,8 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
 }
 
 const uint32_t* rdg_rt(void) { return rt; }
+void rdg_set_scale(int s) { rt_s = s >= 2 ? 2 : 1; }   /* before rdg_init */
+int rdg_scale(void) { return rt_s; }
 void rdg_set_layout(float aspect, int stretch) { if (aspect > 1.0f) disp_aspect = aspect; disp_stretch = stretch; }
 /* a pixel of the display is as wide as it is tall on a flat 16:9 screen at 1280x720, but a 720x480 mode on a 4:3 CRT has pixels taller than wide:
    the picture must be 4:3 on the glass, so its width in pixels is dw * (4/3) / the screen's aspect */

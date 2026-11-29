@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include "menu.h"
 #include "ui.h"
+#include "frame.h"
 
 #define C_TEXT   RGB(240, 240, 245)
 #define C_DIM    RGB(150, 155, 175)
@@ -37,6 +38,7 @@ static struct {
 } M;
 
 static uint32_t cover_a[UI_W * UI_H], cover_b[UI_W * UI_H];
+static uint32_t bg[UI_PW * UI_PH];      /* the backdrop: the side-frame art (or the user's marco.png), darkened */
 
 /* ---------- input ---------- */
 static unsigned nav_prev, nav_cnt[8];
@@ -74,11 +76,7 @@ static void step_sel(int* sel, int n, unsigned nav) {
 
 /* ---------- drawing pieces ---------- */
 static void backdrop(const char* title, const char* sub) {
-    int y;
-    for (y = 0; y < UI_H; y++) {
-        int r = 14 + y * 30 / UI_H, g = 16 + y * 6 / UI_H, b = 40 - y * 14 / UI_H;
-        ui_rect(0, y, UI_W, 1, RGB(r, g, b));
-    }
+    ui_background(bg);
     ui_rect(0, 0, UI_W, 68, RGBA(0, 0, 0, 120));
     ui_rect(0, 68, UI_W, 2, C_GOLD);
     ui_text(22, 2, title, C_TEXT, 1);
@@ -86,7 +84,7 @@ static void backdrop(const char* title, const char* sub) {
 }
 static void footer(const char* s) {
     ui_rect(0, UI_H - 30, UI_W, 30, RGBA(0, 0, 0, 140));
-    ui_text_c(UI_W / 2, UI_H - 26, s, C_DIM, 0);
+    ui_text_c(UI_W / 2, UI_H - 29, s, C_DIM, 0);
 }
 static void row(int x, int y, int w, int h, int sel) {
     ui_rect(x, y, w, h, C_PANEL);
@@ -140,7 +138,7 @@ static void draw_main(void) {
         for (i = 0; i < 5; i++) {
             int sel = M.sel[S_MAIN] == i, yy = ys[i];
             row(x, yy, w, hs[i], sel);
-            if (i == 0) ui_text_c(x + w / 2, yy + 2, main_items[0], sel ? C_GOLD : C_TEXT, 1);
+            if (i == 0) ui_text_c(x + w / 2, yy - 1, main_items[0], sel ? C_GOLD : C_TEXT, 1);
             else if (i <= 2) {
                 int p = i - 1;
                 char t[64], s[64];
@@ -298,15 +296,15 @@ static void draw_map(void) {
 }
 
 /* ---------- options / credits / keyboard ---------- */
-static const char* const opt_items[] = { "Pasar solas las pantallas iniciales", "Marco lateral", "Imagen del juego", "Opciones avanzadas...", "Restaurar valores de fábrica", "Atrás" };
-#define OPT_N 6
+static const char* const opt_items[] = { "Pasar solas las pantallas iniciales", "Marco lateral", "Imagen del juego", "Resolución del juego", "Opciones avanzadas...", "Restaurar valores de fábrica", "Atrás" };
+#define OPT_N 7
 static const char* const adv_items[] = { "Sonido en un hilo propio", "Modelos 3D en el RSX (experimental)", "Depuración (atajos y registro)", "Atrás" };
 #define ADV_N 4
 static void draw_list(const char* title, const char* sub, const char* const* items, int n, int sel_i, const char* help[], int nhelp, int is_adv) {
     int i;
     backdrop(title, sub);
     for (i = 0; i < n; i++) {
-        int yy = 80 + i * 38, sel = sel_i == i;
+        int yy = 76 + i * 34, sel = sel_i == i;
         const char* v = NULL;
         row(30, yy, 580, 34, sel);
         ui_text(44, yy + 5, items[i], sel ? C_GOLD : C_TEXT, 0);
@@ -314,6 +312,7 @@ static void draw_list(const char* title, const char* sub, const char* const* ite
             if (i == 0) v = onoff(M.cfg->autoplay);
             if (i == 1) v = M.cfg->frame == 0 ? "Apagado" : M.cfg->frame == 1 ? "Predeterminado" : "Personalizado (marco.png)";
             if (i == 2) v = M.cfg->stretch ? "Estirada a toda la pantalla" : "4:3 (original)";
+            if (i == 3) v = M.cfg->scale2 ? "2x (más nítida)" : "Original (1x)";
         } else {
             if (i == 0) v = onoff(M.cfg->snd_thread);
             if (i == 1) v = onoff(M.cfg->gputl);
@@ -321,13 +320,13 @@ static void draw_list(const char* title, const char* sub, const char* const* ite
         }
         if (v) ui_text_r(596, yy + 5, v, sel ? C_GOLD : C_DIM, 0);
     }
-    for (i = 0; i < nhelp; i++) ui_text(30, 322 + i * 24, help[i], C_DIM, 0);
+    for (i = 0; i < nhelp; i++) ui_text(30, 332 + i * 22, help[i], C_DIM, 0);
     footer("X / ◄ ►: cambiar     O: volver");
 }
 static void draw_opt(void) {
     static const char* h[] = { "Pasar solas: el juego pulsa START hasta el Ratio Match.", "Marco: arte en las barras de los lados; propio = marco.png.",
-        "Imagen: 4:3 original, o estirada para llenar la pantalla.", "Restaurar: perfiles activos, mandos y opciones; tus perfiles se quedan." };
-    draw_list("Opciones", "Los controles se editan en 1P y 2P; se guardan en config.ini", opt_items, OPT_N, M.sel[S_OPT], h, 4, 0);
+        "Imagen: 4:3 original, o estirada para llenar la pantalla.", "Resolución 2x: bordes más lisos en 720p/1080p; pide más a la GPU.", "Restaurar: perfiles activos, mandos y opciones; tus perfiles se quedan." };
+    draw_list("Opciones", "Los controles se editan en 1P y 2P; se guardan en config.ini", opt_items, OPT_N, M.sel[S_OPT], h, 5, 0);
 }
 static void draw_adv(void) {
     static const char* h[] = { "Sonido en hilo propio: lo normal; apagado es para pruebas.", "Modelos 3D en el RSX: la GPU calcula los modelos (experimental).",
@@ -463,9 +462,10 @@ static void update_opt(unsigned nav) {
     case 0: M.cfg->autoplay ^= 1; break;
     case 1: M.cfg->frame = (M.cfg->frame + ((nav & N_LEFT) ? 2 : 1)) % 3; break;
     case 2: M.cfg->stretch ^= 1; break;
-    case 3: if (nav & N_OK) { M.sel[S_ADV] = 0; goto_scr(S_ADV); } break;
-    case 4: if (nav & N_OK) { cfg_defaults(M.cfg); load_player(0, 0); load_player(1, 0); cfg_save(M.cfg); } break;
-    case 5: if (nav & N_OK) { cfg_save(M.cfg); goto_scr(S_MAIN); } break;
+    case 3: M.cfg->scale2 ^= 1; break;
+    case 4: if (nav & N_OK) { M.sel[S_ADV] = 0; goto_scr(S_ADV); } break;
+    case 5: if (nav & N_OK) { cfg_defaults(M.cfg); load_player(0, 0); load_player(1, 0); cfg_save(M.cfg); } break;
+    case 6: if (nav & N_OK) { cfg_save(M.cfg); goto_scr(S_MAIN); } break;
     }
 }
 static void update_adv(unsigned nav) {
@@ -518,6 +518,12 @@ int menu_run(const MENU_HOST* h, const uint8_t* hdr, int len, const char* dir, C
         M.rom_ok = a && b && c;
         snprintf(M.rom_txt, sizeof M.rom_txt, "NAOMI · CAPCOM VS SNK 2 · JAPAN");
         if (!M.rom_ok) snprintf(M.rom_txt, sizeof M.rom_txt, "La cabecera del ROM no es la esperada");
+    }
+    snprintf(path, sizeof path, "%smarco.png", dir);
+    {
+        int i2;
+        frame_build(bg, UI_PW, UI_PH, cfg->frame == 2 ? 2 : 1, path);
+        for (i2 = 0; i2 < UI_PW * UI_PH; i2++) { uint32_t c = bg[i2]; bg[i2] = 0xFF000000u | ((c >> 16 & 255) * 40 / 100) << 16 | ((c >> 8 & 255) * 40 / 100) << 8 | (c & 255) * 40 / 100; }
     }
     snprintf(path, sizeof path, "%scover_warning.ppm", dir);
     if (ui_load_ppm(path, cover_a) == 0) M.covers[M.ncovers++] = cover_a;

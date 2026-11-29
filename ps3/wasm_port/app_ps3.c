@@ -156,23 +156,42 @@ static uint32_t pad_bits(int player) {
     return o.jvs;
 }
 
-/* the start menu's screen: its 640x480 picture centred on the display, 4:3 */
+/* the start menu's screen: its canvas (UI_PW x UI_PH) scaled smoothly to the 4:3 box of the display */
 static int menu_cur, menu_first = 1;
 static int menu_quit(void) { sysUtilCheckCallback(); return quit_req; }
+static inline uint32_t lerp8(uint32_t a, uint32_t b, uint32_t t) {   /* a to b by t/256, the channels in two halves */
+    uint32_t rb = (((a & 0x00FF00FFu) * (256 - t) + (b & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
+    uint32_t g = (((a & 0x0000FF00u) * (256 - t) + (b & 0x0000FF00u) * t) >> 8) & 0x0000FF00u;
+    return rb | g;
+}
 static void menu_present(const uint32_t* px) {
     uint32_t w = rdg_dst_w(dw, dh), x0 = (dw - w) / 2, x, y;
-    static uint32_t xmap[2048];
+    static uint32_t xi[2048], xf[2048];
     uint32_t* dst;
     sysUtilCheckCallback();
     if (!menu_first) wait_flip();
     menu_first = 0;
     dst = fbuf[menu_cur];
     if (w > 2048) w = 2048;
-    for (x = 0; x < w; x++) xmap[x] = x * UI_W / w;
+    for (x = 0; x < w; x++) {       /* bilinear: the canvas is sampled at the middle of each screen pixel */
+        int64_t p = ((int64_t)(2 * x + 1) * UI_PW * 128) / w - 128;       /* in 1/256 of a canvas pixel */
+        if (p < 0) p = 0;
+        xi[x] = (uint32_t)(p >> 8); xf[x] = (uint32_t)(p & 255);
+        if (xi[x] >= UI_PW - 1) { xi[x] = UI_PW - 2; xf[x] = 255; }
+    }
     for (y = 0; y < dh; y++) {
-        const uint32_t* src = px + (y * UI_H / dh) * UI_W;
+        int64_t p = ((int64_t)(2 * y + 1) * UI_PH * 128) / dh - 128;
+        uint32_t yi, yf;
+        const uint32_t *r0, *r1;
         uint32_t* d = dst + (size_t)y * (dpitch / 4) + x0;
-        for (x = 0; x < w; x++) d[x] = src[xmap[x]];
+        if (p < 0) p = 0;
+        yi = (uint32_t)(p >> 8); yf = (uint32_t)(p & 255);
+        if (yi >= UI_PH - 1) { yi = UI_PH - 2; yf = 255; }
+        r0 = px + (size_t)yi * UI_PW; r1 = r0 + UI_PW;
+        for (x = 0; x < w; x++) {
+            uint32_t i = xi[x], f = xf[x];
+            d[x] = lerp8(lerp8(r0[i], r0[i + 1], f), lerp8(r1[i], r1[i + 1], f), yf);
+        }
     }
     gcmSetFlip(gctx, menu_cur);
     rsxFlushBuffer(gctx);
@@ -344,6 +363,8 @@ static void hb_run(void* arg) {
     sysThreadExit(0);
 }
 
+/* the menu's picture of the game: the RSX surface at 640x480, averaged down if it was drawn at twice that */
+static void save_cover(const char* name);
 static int shots_done;
 static uint32_t auto_cool, auto_last, slow_run;
 static int shot_lite;
@@ -373,6 +394,18 @@ static void save_ppm(const char* name, const uint8_t* mem_or_null, const uint32_
     fclose(f);
 }
 
+static void save_cover(const char* name) {
+    static uint32_t small[640 * 480];
+    const uint32_t* r = rdg_rt();
+    int sc = rdg_scale(), x, y, i, j;
+    for (y = 0; y < 480; y++) for (x = 0; x < 640; x++) {
+        uint32_t rr = 0, gg = 0, bb = 0;
+        for (j = 0; j < sc; j++) for (i = 0; i < sc; i++) { uint32_t c = r[(size_t)(y * sc + j) * 640 * sc + x * sc + i]; rr += c >> 16 & 255; gg += c >> 8 & 255; bb += c & 255; }
+        rr /= (uint32_t)(sc * sc); gg /= (uint32_t)(sc * sc); bb /= (uint32_t)(sc * sc);
+        small[y * 640 + x] = rr << 16 | gg << 8 | bb;
+    }
+    save_ppm(name, NULL, small, 640, 480, 640, 0);
+}
 int main(void) {
     static const char* roms[] = { "/dev_usb000/SNKGD_SL.BIN", "/dev_usb001/SNKGD_SL.BIN", USR "SNKGD_SL.BIN",
         "/dev_hdd0/tmp/SNKGD_SL.BIN", "/dev_hdd0/SNKGD_SL.BIN" };
@@ -471,6 +504,7 @@ int main(void) {
         for (k = 0; k < L_WORDS; k++) lay[k] = __builtin_bswap32(lay[k]);   /* the module's memory is little-endian */
         sayf("layout: frame=%u tri=%u state=%u", lay[L_FRAME], lay[L_TRI_SIZE], lay[L_STATE_SIZE]);
     }
+    rdg_set_scale(cfg.scale2 ? 2 : 1);
     if (rdg_init(gctx, dw, dh, dpitch, lay, say) != 0) { say("rdg_init fallo: sin render"); return 4; }
     if (cfg.frame && rdg_dst_w(dw, dh) < dw) {
         uint32_t* fp = malloc((size_t)dw * dh * 4);
@@ -596,11 +630,11 @@ int main(void) {
                 /* the previous flip is done and this frame's commands are queued: wait for the GPU to be idle */
                 uint32_t n = 0;
                 while (gcmGetFlipStatus() != 0 && n++ < 20000) usleep(200);
-                if (cover_name) { save_ppm(cover_name, NULL, rdg_rt(), 640, 480, 640, 0); cover_name = NULL; }
+                if (cover_name) { save_cover(cover_name); cover_name = NULL; }
                 else {
                     char nm[48];
                     snprintf(nm, sizeof nm, "shot_%05d_d%u_rt.ppm", pending_shot, (unsigned)pend_dbg);
-                    save_ppm(nm, NULL, rdg_rt(), 640, 480, 640, 0);
+                    save_ppm(nm, NULL, rdg_rt(), 640 * (uint32_t)rdg_scale(), 480 * (uint32_t)rdg_scale(), 640 * (uint32_t)rdg_scale(), 0);
                     if (!shot_lite) {
                         snprintf(nm, sizeof nm, "shot_%05d_d%u_disp.ppm", pending_shot, (unsigned)pend_dbg);
                         save_ppm(nm, NULL, fbuf[cur], dw, dh, dpitch / 4, 0);

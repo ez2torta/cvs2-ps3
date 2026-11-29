@@ -16,5 +16,7 @@ void rdg_set_cull_flip(int v);
 /* the screen: its physical aspect (4/3 for a CRT, 16/9 for a flat screen) and whether the game's picture is stretched to fill it instead of kept 4:3 */
 void rdg_set_layout(float aspect, int stretch);
 uint32_t rdg_dst_w(uint32_t dw, uint32_t dh);      /* the width in pixels of the game's picture on a dw x dh display */
+void rdg_set_scale(int s);   /* the internal resolution: 1 = 640x480, 2 = 1280x960 (before rdg_init) */
+int rdg_scale(void);
 int rdg_set_frame(const uint32_t* argb);   /* the side frame (display-sized ARGB), NULL = none */
 #endif

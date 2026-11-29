@@ -2,9 +2,13 @@
 #ifndef UI_CANVAS_H
 #define UI_CANVAS_H
 #include <stdint.h>
-#define UI_W 640
+#define UI_W 640            /* the logical canvas: what the menu's code lays out in */
 #define UI_H 480
-extern uint32_t ui_px[UI_W * UI_H];
+#define UI_S 2              /* the canvas is drawn at this multiple (sharp text and shapes), then scaled to the screen */
+#define UI_PW (UI_W * UI_S)
+#define UI_PH (UI_H * UI_S)
+extern uint32_t ui_px[UI_PW * UI_PH];      /* the picture, UI_PW x UI_PH */
+void ui_background(const uint32_t* src);   /* the whole canvas (UI_PW x UI_PH) from a picture: the menu's backdrop */
 #define RGB(r, g, b) (0xFF000000u | ((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b))
 #define RGBA(r, g, b, a) (((uint32_t)(a) << 24) | ((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b))
 void ui_clear(uint32_t c);

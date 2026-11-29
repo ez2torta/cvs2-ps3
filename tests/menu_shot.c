@@ -37,8 +37,8 @@ static void h_present(const uint32_t* px) {
     if (c && *c == '!' && frame % 4 == 3) {
         char n[200]; FILE* f; int k;
         snprintf(n, sizeof n, "%s/menu_%02d.ppm", outdir, ++shot_no);
-        f = fopen(n, "wb"); fprintf(f, "P6\n640 480\n255\n");
-        for (k = 0; k < 640 * 480; k++) { unsigned char c3[3] = { (unsigned char)(px[k] >> 16), (unsigned char)(px[k] >> 8), (unsigned char)px[k] }; fwrite(c3, 1, 3, f); }
+        f = fopen(n, "wb"); fprintf(f, "P6\n%d %d\n255\n", UI_PW, UI_PH);
+        for (k = 0; k < UI_PW * UI_PH; k++) { unsigned char c3[3] = { (unsigned char)(px[k] >> 16), (unsigned char)(px[k] >> 8), (unsigned char)px[k] }; fwrite(c3, 1, 3, f); }
         fclose(f);
     }
 }
