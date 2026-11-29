@@ -570,6 +570,7 @@ int main(int argc, char** argv) {
     }
     if (getenv("CVS2_WAV")) wavf = fopen(getenv("CVS2_WAV"), "wb"), fwrite(wavh, 1, 44, wavf);
     if (getenv("CVS2_CULL_EARLY")) w2c_cvs2_cvs2_set_cull_early(&inst, atoi(getenv("CVS2_CULL_EARLY")));
+    if (getenv("CVS2_GPU_TL")) w2c_cvs2_cvs2_set_gpu_tl(&inst, atoi(getenv("CVS2_GPU_TL")));
     unsigned prof_a = ~0u, prof_b = 0, ftime_n = getenv("CVS2_FTIME") ? (unsigned)atoi(getenv("CVS2_FTIME")) : 0;
     double ft_acc = 0, ft_max = 0;
     if (getenv("CVS2_PROF")) { sscanf(getenv("CVS2_PROF"), "%u:%u", &prof_a, &prof_b); prof_start(); }
@@ -628,6 +629,14 @@ int main(int argc, char** argv) {
         fseek(wavf, 24, SEEK_SET); fwrite(&sr, 4, 1, wavf); fwrite(&br, 4, 1, wavf);
         fseek(wavf, 40, SEEK_SET); fwrite(&d, 4, 1, wavf);
         fclose(wavf);
+    }
+    if (getenv("CVS2_GPU_TL")) {
+        u32 lp = w2c_cvs2_malloc(&inst, 32);
+        uint32_t o[6];
+        int k;
+        w2c_cvs2_cvs2_gpu_stats(&inst, lp);
+        for (k = 0; k < 6; k++) o[k] = (uint32_t)MEM[lp + 4 * k] | (uint32_t)MEM[lp + 4 * k + 1] << 8 | (uint32_t)MEM[lp + 4 * k + 2] << 16 | (uint32_t)MEM[lp + 4 * k + 3] << 24;
+        fprintf(stderr, "gpu_tl: %u mallas hechas, %u liberadas, %u grupos en %u frames (max %u por frame), %u triangulos de grupos\n", o[0], o[1], o[2], o[5], o[4], o[3]);
     }
     if (prof_n) prof_report();
     fprintf(stderr, "memoria wasm al final: %llu bytes (%llu paginas), crecimientos rechazados %u\n",

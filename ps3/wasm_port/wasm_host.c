@@ -104,6 +104,32 @@ EXPORT("cvs2_set_cull_early") void cvs2_set_cull_early(int on) {
     rd_cull_early = on;
 }
 
+/* models the back end turns and lights (rd.h's rd_gpu_tl): for now only counted, to see how much of the game's work it would
+   take away (docs/PLAN-GPU-TL.md); the meshes are kept by the host once it draws them */
+static int gpu_next, gpu_made, gpu_freed;
+static uint32_t gpu_groups, gpu_tris, gpu_max, gpu_frames;
+static uint16_t gpu_ntri[4096];
+int __wrap_rd_gpu_mesh_make(const NL_MESH* m) {
+    int id = gpu_next++ & 4095;
+    gpu_ntri[id] = (uint16_t)m->ntri;
+    gpu_made++;
+    return id;
+}
+void __wrap_rd_gpu_mesh_free(int id) {
+    (void)id;
+    gpu_freed++;
+}
+uint32_t __wrap_rd_gpu_mesh_room(void) {
+    return 1u << 26;
+}
+EXPORT("cvs2_set_gpu_tl") void cvs2_set_gpu_tl(int on) {
+    rd_gpu_tl = on;
+    rd_gpu_tl_nearclip = on;
+}
+EXPORT("cvs2_gpu_stats") void cvs2_gpu_stats(uint32_t* o) {
+    o[0] = (uint32_t)gpu_made; o[1] = (uint32_t)gpu_freed; o[2] = gpu_groups; o[3] = gpu_tris; o[4] = gpu_max; o[5] = gpu_frames;
+}
+
 EXPORT("cvs2_set_rate") void cvs2_set_rate(int milli) {
     rate_milli = milli;
     if (milli > 0) {
@@ -117,6 +143,16 @@ EXPORT("cvs2_frame") int cvs2_frame(int mode) {
     }
     naomi_run_frame();
     frames++;
+    if (rd_gpu_tl) {
+        int i;
+        for (i = 0; i < rd_frame->ngroups; i++) {
+            int id = rd_frame->groups[i].g.mesh;
+            gpu_tris += id >= 0 && id < 4096 ? gpu_ntri[id] : 0;
+        }
+        gpu_groups += (uint32_t)rd_frame->ngroups;
+        if ((uint32_t)rd_frame->ngroups > gpu_max) gpu_max = (uint32_t)rd_frame->ngroups;
+        gpu_frames++;
+    }
     if (mode & 1) {
         rd_end_frame(shot_fb, RD_WIDTH_PX);
     }
