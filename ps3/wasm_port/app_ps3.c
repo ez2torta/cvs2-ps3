@@ -116,13 +116,14 @@ static IN_PROFILE prof[2];
 static IN_STATE in_st[2];
 static CFG cfg;
 static int dbg;      /* debug hotkeys and the detailed log: the menu's option or a debug.txt in USRDIR */
+static uint32_t pad_empty[2];     /* reads with no new data (counted, for the log) */
 static int pad_raw(int port, PAD_RAW* r) {
     padData d;
     static PAD_RAW last[7];     /* a poll with no new data (len 0) or a failed read isn't the pad letting go: the last state holds */
     memset(r, 0, sizeof *r);
     r->lx = r->ly = r->rx = r->ry = 128;
     if (port < 0 || port > 6 || ioPadGetInfo(&pinfo) != 0 || !pinfo.status[port]) { if (port >= 0 && port <= 6) memset(&last[port], 0, sizeof last[port]); return 0; }
-    if (ioPadGetData((u32)port, &d) != 0 || d.len == 0) { *r = last[port]; return r->connected; }
+    if (ioPadGetData((u32)port, &d) != 0 || d.len == 0) { pad_empty[port < 2 ? port : 1]++; *r = last[port]; return r->connected; }
     r->connected = 1;
     r->lx = (uint8_t)d.ANA_L_H; r->ly = (uint8_t)d.ANA_L_V; r->rx = (uint8_t)d.ANA_R_H; r->ry = (uint8_t)d.ANA_R_V;
     r->buttons = (d.BTN_UP ? 1u << PI_UP : 0) | (d.BTN_DOWN ? 1u << PI_DOWN : 0) | (d.BTN_LEFT ? 1u << PI_LEFT : 0) | (d.BTN_RIGHT ? 1u << PI_RIGHT : 0)
@@ -138,6 +139,16 @@ static uint32_t pad_bits(int player) {
     IN_OUT o;
     pad_raw(cfg.pad[player], &r);
     in_step(&in_st[player], &prof[player], &r, &o);
+    if (dbg) {
+        /* the log of what the pad gives and what the board gets, at each change (the first 600), to find a held direction that lets go */
+        static uint16_t lj[2]; static uint32_t lb[2], n; static unsigned fr;
+        fr++;
+        if ((o.jvs != lj[player] || r.buttons != lb[player]) && n < 600) {
+            n++;
+            sayf("pad%d: lectura %u botones=%06x stick=%02x,%02x,%02x,%02x -> tablero=%04x (lecturas vacias %u)", player + 1, fr, r.buttons, r.lx, r.ly, r.rx, r.ry, o.jvs, pad_empty[player]);
+            lj[player] = o.jvs; lb[player] = r.buttons;
+        }
+    }
     if (o.events[HK_COIN]) pad_coin = 1;
     if (dbg && o.events[HK_SHOT]) pad_shot = 1;
     if (dbg && o.events[HK_DEBUG]) pad_dbg = 1;
