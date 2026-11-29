@@ -25,6 +25,7 @@
 #include "input.h"
 #include "menu.h"
 #include "ui.h"
+#include "frame.h"
 
 #define USR "/dev_hdd0/game/CVS2NAT01/USRDIR/"
 #define TB_HZ 79800000.0
@@ -450,6 +451,15 @@ int main(void) {
         sayf("layout: frame=%u tri=%u state=%u", lay[L_FRAME], lay[L_TRI_SIZE], lay[L_STATE_SIZE]);
     }
     if (rdg_init(gctx, dw, dh, dpitch, lay, say) != 0) { say("rdg_init fallo: sin render"); return 4; }
+    if (cfg.frame) {
+        uint32_t* fp = malloc((size_t)dw * dh * 4);
+        if (fp) {
+            int used = frame_build(fp, (int)dw, (int)dh, cfg.frame, USR "marco.png");
+            rdg_set_frame(fp);
+            sayf("marco lateral: %s", used == 2 ? "marco.png" : cfg.frame == 2 ? "arte propio (marco.png no se pudo leer)" : "arte propio");
+            free(fp);
+        }
+    }
     STAGE_STOP(5);
     say("bucle");
     {

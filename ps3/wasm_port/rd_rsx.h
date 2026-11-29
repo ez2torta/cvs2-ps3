@@ -13,4 +13,5 @@ int rdg_mesh_make(const uint8_t* mem, uint32_t m);
 void rdg_mesh_free(int id);
 uint32_t rdg_mesh_room(void);
 void rdg_set_cull_flip(int v);
+int rdg_set_frame(const uint32_t* argb);   /* the side frame (display-sized ARGB), NULL = none */
 #endif

@@ -298,24 +298,26 @@ static void draw_map(void) {
 }
 
 /* ---------- options / credits / keyboard ---------- */
-static const char* const opt_items[] = { "Pasar solas las pantallas iniciales", "Modelos 3D en el RSX (experimento)", "Sonido en un hilo propio", "Depuración (atajos y registro)", "Restaurar valores de fábrica", "Atrás" };
-#define OPT_N 6
+static const char* const opt_items[] = { "Pasar solas las pantallas iniciales", "Modelos 3D en el RSX (experimento)", "Sonido en un hilo propio", "Depuración (atajos y registro)", "Marco lateral", "Restaurar valores de fábrica", "Atrás" };
+#define OPT_N 7
 static void draw_opt(void) {
     int i;
     backdrop("Opciones", "Se guardan en config.ini");
     for (i = 0; i < OPT_N; i++) {
-        int yy = 78 + i * 38, sel = M.sel[S_OPT] == i;
+        int yy = 76 + i * 34, sel = M.sel[S_OPT] == i;
         row(30, yy, 580, 34, sel);
         ui_text(44, yy + 5, opt_items[i], sel ? C_GOLD : C_TEXT, 0);
         if (i == 0) ui_text_r(596, yy + 5, onoff(M.cfg->autoplay), sel ? C_GOLD : C_DIM, 0);
         if (i == 1) ui_text_r(596, yy + 5, onoff(M.cfg->gputl), sel ? C_GOLD : C_DIM, 0);
         if (i == 2) ui_text_r(596, yy + 5, onoff(M.cfg->snd_thread), sel ? C_GOLD : C_DIM, 0);
         if (i == 3) ui_text_r(596, yy + 5, onoff(M.cfg->debug), sel ? C_GOLD : C_DIM, 0);
+        if (i == 4) ui_text_r(596, yy + 5, M.cfg->frame == 0 ? "Apagado" : M.cfg->frame == 1 ? "Predeterminado" : "Personalizado (marco.png)", sel ? C_GOLD : C_DIM, 0);
     }
-    ui_text(30, 316, "Depuración: captura con L3+R3 y otros atajos, y el registro detallado (cvs2_rsx.txt).", C_DIM, 0);
-    ui_text(30, 340, "Pasar solas las pantallas: el juego pulsa START hasta el Ratio Match.", C_DIM, 0);
-    ui_text(30, 364, "Modelos 3D en el RSX: la GPU calcula los luchadores y escenarios (experimental).", C_DIM, 0);
-    ui_text(30, 388, "Restaurar: perfiles activos, mandos y estas opciones; tus perfiles se quedan.", C_DIM, 0);
+    ui_text(30, 322, "Marco: arte en las barras de los lados en pantallas 16:9; personalizado = marco.png en USRDIR.", C_DIM, 0);
+    ui_text(30, 344, "Depuración: captura con L3+R3 y otros atajos, y el registro detallado (cvs2_rsx.txt).", C_DIM, 0);
+    ui_text(30, 366, "Pasar solas las pantallas: el juego pulsa START hasta el Ratio Match.", C_DIM, 0);
+    ui_text(30, 388, "Modelos 3D en el RSX: la GPU calcula los luchadores y escenarios (experimental).", C_DIM, 0);
+    ui_text(30, 410, "Restaurar: perfiles activos, mandos y estas opciones; tus perfiles se quedan.", C_DIM, 0);
     footer("X / ◄ ►: cambiar     O: volver");
 }
 static void draw_cred(void) {
@@ -448,8 +450,9 @@ static void update_opt(unsigned nav) {
     case 1: M.cfg->gputl ^= 1; break;
     case 2: M.cfg->snd_thread ^= 1; break;
     case 3: M.cfg->debug ^= 1; break;
-    case 4: if (nav & N_OK) { cfg_defaults(M.cfg); load_player(0, 0); load_player(1, 0); cfg_save(M.cfg); } break;
-    case 5: if (nav & N_OK) { cfg_save(M.cfg); goto_scr(S_MAIN); } break;
+    case 4: M.cfg->frame = (M.cfg->frame + ((nav & N_LEFT) ? 2 : 1)) % 3; break;
+    case 5: if (nav & N_OK) { cfg_defaults(M.cfg); load_player(0, 0); load_player(1, 0); cfg_save(M.cfg); } break;
+    case 6: if (nav & N_OK) { cfg_save(M.cfg); goto_scr(S_MAIN); } break;
     }
 }
 static void update_key(unsigned nav) {

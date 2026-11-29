@@ -35,6 +35,8 @@ enum { P_FLAT, P_DEC, P_MOD, P_MODA, P_DECA, P_DA, P_DB, P_DC, P_DD, P_DE, NP };
 static gcmContextData* ctx;
 static uint32_t dw, dh, dpitch, ddoff;
 static uint32_t* rt; static uint32_t rtoff;
+static uint32_t* frame_tex; static uint32_t frame_off; static int frame_on;   /* the side frame: a picture the size of the display, drawn under the game's 4:3 picture */
+
 static uint32_t* zb; static uint32_t zoff;
 static uint32_t* ddepth;
 static rsxVertexProgram* vpo = (rsxVertexProgram*)rx_vp_vpo;
@@ -330,7 +332,7 @@ static void draw_group(const RDX_GROUP* g, float depth_a, float depth_c) {
 void rdg_set_cull_flip(int v) { cull_flip = v; }
 
 void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
-    uint32_t i, total = f->nverts + 6, base = voff[par];
+    uint32_t i, total = f->nverts + 12, base = voff[par];
     RDX_VERT* vb = vbuf[par];
     int cur_tex = -2;
     if (total > MAX_VERTS) { dropped_verts += total - MAX_VERTS; }
@@ -407,26 +409,36 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
             RDX_VERT C = { cx1, cy1, 0, 1, 1, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 }, D = { cx0, cy1, 0, 1, 0, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 };
             q[0] = A; q[1] = B; q[2] = C; q[3] = A; q[4] = C; q[5] = D;
         }
-        if (total + 6 <= MAX_VERTS) {
-            uint32_t at = f->nverts + 6 > MAX_VERTS - 6 ? MAX_VERTS - 6 : f->nverts + 6;
-            memcpy(vb + at, q, sizeof q);
+        if (total + 12 <= MAX_VERTS) {
+            uint32_t at = f->nverts + 6 > MAX_VERTS - 12 ? MAX_VERTS - 12 : f->nverts + 6;
+            RDX_VERT fa = { -1.f, 1.f, 0, 1, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0 }, fb_ = { 1.f, 1.f, 0, 1, 1, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0 };
+            RDX_VERT fc = { 1.f, -1.f, 0, 1, 1, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 }, fd = { -1.f, -1.f, 0, 1, 0, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 };
+            RDX_VERT fq[6];
+            fq[0] = fa; fq[1] = fb_; fq[2] = fc; fq[3] = fa; fq[4] = fc; fq[5] = fd;
+            memcpy(vb + at, fq, sizeof fq);
+            memcpy(vb + at + 6, q, sizeof q);
             set_surface(disp_off, dpitch, ddoff, dpitch, (int)dw, (int)dh);
             flat_state();
             rsxSetClearColor(ctx, 0xFF000000u);
             rsxClearSurface(ctx, GCM_CLEAR_R | GCM_CLEAR_G | GCM_CLEAR_B | GCM_CLEAR_A);
             rsxSetDepthTestEnable(ctx, GCM_FALSE); rsxSetDepthWriteEnable(ctx, GCM_FALSE);
-            memset(&t, 0, sizeof t);
-            t.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_LIN;
-            t.mipmap = 1; t.dimension = GCM_TEXTURE_DIMS_2D; t.cubemap = GCM_FALSE; t.remap = 0x0000aae4u;
-            t.width = RT_W; t.height = RT_H; t.depth = 1;
-            t.location = GCM_LOCATION_RSX; t.pitch = RT_PITCH; t.offset = rtoff;
-            rsxInvalidateTextureCache(ctx, GCM_INVALIDATE_TEXTURE);
-            rsxLoadTexture(ctx, 0, &t);
-            rsxTextureControl(ctx, 0, GCM_TRUE, 0 << 8, 12 << 8, GCM_TEXTURE_MAX_ANISO_1);
-            rsxTextureFilter(ctx, 0, 0, GCM_TEXTURE_LINEAR, GCM_TEXTURE_LINEAR, GCM_TEXTURE_CONVOLUTION_QUINCUNX);
-            rsxTextureWrapMode(ctx, 0, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE, 0, GCM_TEXTURE_ZFUNC_LESS, 0);
             use_prog(P_DEC);
-            rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, at, 6);
+            {
+                int pass;
+                for (pass = frame_on ? 0 : 1; pass < 2; pass++) {
+                    memset(&t, 0, sizeof t);
+                    t.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_LIN;
+                    t.mipmap = 1; t.dimension = GCM_TEXTURE_DIMS_2D; t.cubemap = GCM_FALSE; t.remap = 0x0000aae4u;
+                    t.width = pass ? RT_W : dw; t.height = pass ? RT_H : dh; t.depth = 1;
+                    t.location = GCM_LOCATION_RSX; t.pitch = pass ? RT_PITCH : dpitch; t.offset = pass ? rtoff : frame_off;
+                    rsxInvalidateTextureCache(ctx, GCM_INVALIDATE_TEXTURE);
+                    rsxLoadTexture(ctx, 0, &t);
+                    rsxTextureControl(ctx, 0, GCM_TRUE, 0 << 8, 12 << 8, GCM_TEXTURE_MAX_ANISO_1);
+                    rsxTextureFilter(ctx, 0, 0, GCM_TEXTURE_LINEAR, GCM_TEXTURE_LINEAR, GCM_TEXTURE_CONVOLUTION_QUINCUNX);
+                    rsxTextureWrapMode(ctx, 0, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE, 0, GCM_TEXTURE_ZFUNC_LESS, 0);
+                    rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, at + (pass ? 6 : 0), 6);
+                }
+            }
         }
     }
     par ^= 1;
@@ -434,6 +446,14 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
 }
 
 const uint32_t* rdg_rt(void) { return rt; }
+/* the side frame: argb is dw x dh (the display's size), or NULL to take it off; copied into video memory */
+int rdg_set_frame(const uint32_t* argb) {
+    if (!argb) { frame_on = 0; return 0; }
+    if (!frame_tex) { frame_tex = alloc_rsx(64, dpitch * dh, &frame_off); if (!frame_tex) return -1; }
+    memcpy(frame_tex, argb, (size_t)dpitch * dh);
+    frame_on = 1;
+    return 0;
+}
 void rdg_stats(char* buf, int n) {
     snprintf(buf, (size_t)n, "rdg: batches=%u verts=%u drop_verts=%u arena flush=%u tex_full=%u arena_pico=%u KB | modelos: %u grupos, %u triangulos, mallas hechas %u liberadas %u fallidas %u, libre %u KB",
              drawn_batches, drawn_verts, dropped_verts, flushes, texfull, arena_peak >> 10, drawn_groups, drawn_gtris, mesh_made, mesh_freed, mesh_fail, mpool_free >> 10);

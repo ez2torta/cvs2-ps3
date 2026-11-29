@@ -14,7 +14,7 @@ void cfg_defaults(CFG* c) {
     snprintf(c->profile[0], sizeof c->profile[0], "%s", in_factory(0)->name);
     snprintf(c->profile[1], sizeof c->profile[1], "%s", in_factory(0)->name);
     c->pad[0] = 0; c->pad[1] = 1;
-    c->autoplay = 1; c->gputl = 0; c->snd_thread = 1; c->debug = 0;
+    c->autoplay = 1; c->gputl = 0; c->snd_thread = 1; c->debug = 0; c->frame = 0;
 }
 
 void prof_clean_name(char* n) {
@@ -78,6 +78,7 @@ void cfg_load(CFG* c) {
             else if (!strcmp(ln, "modelos_rsx")) c->gputl = atoi(v) != 0;
             else if (!strcmp(ln, "sonido_hilo")) c->snd_thread = atoi(v) != 0;
             else if (!strcmp(ln, "depuracion")) c->debug = atoi(v) != 0;
+            else if (!strcmp(ln, "marco")) c->frame = atoi(v) < 0 ? 0 : atoi(v) > 2 ? 2 : atoi(v);
         }
         free(buf);
     }
@@ -133,8 +134,8 @@ int cfg_save(const CFG* c) {
     snprintf(path, sizeof path, "%sconfig.ini", dir);
     f = fopen(path, "wb");
     if (!f) return -1;
-    fprintf(f, "# CvS2 Naomi para PS3: lo que guarda el menu de arranque\nversion=1\np1.perfil=%s\np2.perfil=%s\np1.mando=%d\np2.mando=%d\nautoplay=%d\nmodelos_rsx=%d\nsonido_hilo=%d\ndepuracion=%d\n",
-            c->profile[0], c->profile[1], c->pad[0], c->pad[1], c->autoplay, c->gputl, c->snd_thread, c->debug);
+    fprintf(f, "# CvS2 Naomi para PS3: lo que guarda el menu de arranque\nversion=1\np1.perfil=%s\np2.perfil=%s\np1.mando=%d\np2.mando=%d\nautoplay=%d\nmodelos_rsx=%d\nsonido_hilo=%d\ndepuracion=%d\nmarco=%d\n",
+            c->profile[0], c->profile[1], c->pad[0], c->pad[1], c->autoplay, c->gputl, c->snd_thread, c->debug, c->frame);
     fclose(f);
     snprintf(path, sizeof path, "%sperfiles.ini", dir);
     f = fopen(path, "wb");
