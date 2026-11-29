@@ -147,11 +147,43 @@ Con `CVS2_FIXEDMEM=134217728` en el entorno de `patch_w2c.py`:
   `tex_fail` 0, 52 vaciados del arena en ~23.000 frames, pico 29 MB.
 - Resultado en consola (2 jugadores, release 26): 59,5 fps de media, 60 fps en combate; build 1,3-2,2 ms (antes 3,6-5,4).
 
+## Paso 5 hecho (release 27): el sonido en su hilo
+
+- `app_ps3.c`: `snd_job` (cvs2_snd_frame + audio_push) corre en un hilo PPU justo despues de `cvs2_frame`, mientras el principal hace
+  `rdx_build` y `rdg_draw`; `snd_join` espera antes de volver a llamar al modulo (comparten sus globales: el puntero de la pila
+  sombra). Mismas llamadas en el mismo orden: el sonido sale igual. `novsnd.txt` vuelve al hilo unico.
+- China (combate contra la CPU): 57,6-60 fps (antes 54-58). La espera del principal es ~0, pero los dos hilos comparten el nucleo:
+  el sonido pasa de 2,2 a 3,0 ms y `build` de 3,0 a 4,1 ms. Suma: juego 11,5-12 + build 4,1 + envio 0,7 ~ 16,8 ms (limite 16,7).
+- Los `underruns` de audio suben solo en los tramos por debajo de 59,79 fps (el juego produce menos audio del que se consume).
+
+## Donde se va el tiempo en China (perfil en x86, `CVS2_PROF=a:b` en el harness)
+
+Frames de la demo con el mismo patron que China (juego 5 veces mas caro que en reposo: ventanas 70.800-72.600 y 77.400-78.900):
+
+| funcion (modulo wasm) | pesado | ligero |
+|---|---|---|
+| `primitive` (nl_obj.c: transforma y ilumina los vertices de un modelo 3D) | 45-46 % | 33 % |
+| `rd_strip` (rd.c: tiras a triangulos de la lista del frame) | 19-23 % | 15 % |
+| `triangle` (nl_obj.c: triangulos recortados) | 1-14 % | 20 % |
+| resto (char_disp, draw, unpack_again, lz16...) | <3 % cada una | |
+
+Es siempre lo mismo: la transformacion e iluminacion de modelos en la CPU; en China hay mas modelos. En la PPU cada carga de float del
+modulo es `lwbrx` + `stw` + `lfs` y cada almacenamiento `stfs` + `lwz` + `stwbrx` (un load-hit-store por acceso: en `primitive`, 259
+`lfs` frente a 122 `lwbrx`), lo que encarece justo este codigo.
+
+Probado y descartado: `rd_cull_early` (la biblioteca descarta antes de iluminar los triangulos fuera de pantalla; export
+`cvs2_set_cull_early`). Las capturas salen iguales (mismo hash), pero en x86 no gana (4 % mas rapido en una ventana, 8 % mas lento en
+otra). Queda como interruptor, apagado.
+
+Palanca real: `rd_gpu_tl` (la biblioteca entrega los modelos como mallas y el RSX los transforma e ilumina, como hacen la PSP, la 3DS
+y la MiSTer). Hay que implementar `rd_gpu_mesh_make/free`, `rd_gpu_put`, `rd_gpu_group` (mallas en VRAM, matriz por modelo, vertex
+program con luz y niebla, pasadas para los translucidos). Es un trabajo grande y con riesgo de diferencias visuales.
+
 ## Pasos siguientes (no incluidos en esta tanda)
 
 3. (hecho, arriba) `rdx_build` sin stalls *load-hit-store*: rango de z con enteros; `depth_of` y la proyección al vertex program; culling
    en el RSX. Objetivo: tri + pre de 3,2 ms a menos de 1 ms.
 4. Texturas con paleta (fmt5) como índice B8 + paleta de 256×1 resuelta en el fragment program (4 veces menos bytes
    escritos en VRAM, sin decodificar por píxel). Objetivo: tex de 1,7 ms a unos 0,4 ms.
-5. Sonido fuera del hilo del juego: `ports/port/snd` compilado nativo (cuidado con el big-endian) en el segundo hilo de la
+5. (hecho, arriba) Sonido fuera del hilo del juego: `ports/port/snd` compilado nativo (cuidado con el big-endian) en el segundo hilo de la
    PPU o en una SPE (gibletto ya lo separa con `snd_set_defer` en PSP, 3DS y MiSTer).

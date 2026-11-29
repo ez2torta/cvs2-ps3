@@ -502,6 +502,47 @@ static void* rdx_alloc(int arena, size_t bytes, uint32_t* off) {
 }
 static void rdx_flush(int arena) { rdx_pos[arena] = 0; }
 static double rdx_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6; }
+/* a profile of the game's frames (CVS2_PROF=first:last): the interrupted address, 1000 times a second, put to the function
+   that holds it (dladdr: the binary is linked -rdynamic, and the module's functions are not static). CVS2_FTIME=n: the
+   game's ms a frame, each n frames */
+#include <signal.h>
+#include <sys/time.h>
+#include <dlfcn.h>
+#include <ucontext.h>
+#define PROF_MAX (1u << 21)
+static void* prof_pc[PROF_MAX];
+static volatile unsigned prof_n;
+static volatile int prof_on;
+static void prof_handler(int sig, siginfo_t* si, void* uc) {
+    (void)sig; (void)si;
+    if (prof_on && prof_n < PROF_MAX) prof_pc[prof_n++] = (void*)((ucontext_t*)uc)->uc_mcontext.gregs[REG_RIP];
+}
+static void prof_start(void) {
+    struct sigaction sa;
+    struct itimerval it;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = prof_handler; sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigaction(SIGALRM, &sa, NULL);
+    it.it_interval.tv_sec = 0; it.it_interval.tv_usec = 50; it.it_value = it.it_interval;
+    setitimer(ITIMER_REAL, &it, NULL);
+}
+typedef struct { const char* name; unsigned n; } PROF_ROW;
+static int prof_cmp(const void* a, const void* b) { return (int)((const PROF_ROW*)b)->n - (int)((const PROF_ROW*)a)->n; }
+static void prof_report(void) {
+    PROF_ROW* rows = calloc(prof_n + 1, sizeof *rows);
+    unsigned i, j, nr = 0, top;
+    for (i = 0; i < prof_n; i++) {
+        Dl_info di;
+        const char* nm = dladdr(prof_pc[i], &di) && di.dli_sname ? di.dli_sname : "?";
+        for (j = 0; j < nr; j++) if (rows[j].name == nm || strcmp(rows[j].name, nm) == 0) break;
+        if (j == nr) { rows[nr].name = nm; rows[nr].n = 0; nr++; }
+        rows[j].n++;
+    }
+    qsort(rows, nr, sizeof *rows, prof_cmp);
+    fprintf(stderr, "perfil: %u muestras\n", prof_n);
+    for (top = 0; top < nr && top < 45; top++) fprintf(stderr, "  %5.1f%%  %s\n", 100.0 * rows[top].n / prof_n, rows[top].name);
+    free(rows);
+}
 static const RDX_HOST rdx_host = { rdx_alloc, rdx_flush, rdx_now };
 int main(int argc, char** argv) {
     unsigned frames = argc > 2 ? (unsigned)atoi(argv[2]) : 100, f;
@@ -528,12 +569,24 @@ int main(int argc, char** argv) {
         rdx_init(&rdx_host, lay);
     }
     if (getenv("CVS2_WAV")) wavf = fopen(getenv("CVS2_WAV"), "wb"), fwrite(wavh, 1, 44, wavf);
+    if (getenv("CVS2_CULL_EARLY")) w2c_cvs2_cvs2_set_cull_early(&inst, atoi(getenv("CVS2_CULL_EARLY")));
+    unsigned prof_a = ~0u, prof_b = 0, ftime_n = getenv("CVS2_FTIME") ? (unsigned)atoi(getenv("CVS2_FTIME")) : 0;
+    double ft_acc = 0, ft_max = 0;
+    if (getenv("CVS2_PROF")) { sscanf(getenv("CVS2_PROF"), "%u:%u", &prof_a, &prof_b); prof_start(); }
     for (f = 0; f < frames; f++) {
         int coin = 0;
         uint32_t p1 = pressed(0, f, &coin), p2 = pressed(1, f, &coin);
         int shot = wanted(f);
         w2c_cvs2_cvs2_input(&inst, p1, p2, coin, 0);
-        w2c_cvs2_cvs2_frame(&inst, shot | (use_rdx ? 2 : 0));
+        prof_on = f >= prof_a && f <= prof_b;
+        { struct timespec t0, t1; double ms;
+          clock_gettime(CLOCK_MONOTONIC, &t0);
+          w2c_cvs2_cvs2_frame(&inst, shot | (use_rdx ? 2 : 0));
+          clock_gettime(CLOCK_MONOTONIC, &t1);
+          ms = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+          ft_acc += ms; if (ms > ft_max) ft_max = ms;
+          if (ftime_n && f % ftime_n == ftime_n - 1) { fprintf(stderr, "ftime %u: %.3f ms (max %.2f)\n", f + 1, ft_acc / ftime_n, ft_max); ft_acc = ft_max = 0; } }
+        prof_on = 0;
         if (wavf) {
             u32 n = w2c_cvs2_cvs2_snd_frame(&inst), p = w2c_cvs2_cvs2_snd_ptr(&inst);
             if (p && n) { fwrite(MEM + p, 4, n, wavf); wav_n += n; }
@@ -576,6 +629,7 @@ int main(int argc, char** argv) {
         fseek(wavf, 40, SEEK_SET); fwrite(&d, 4, 1, wavf);
         fclose(wavf);
     }
+    if (prof_n) prof_report();
     fprintf(stderr, "memoria wasm al final: %llu bytes (%llu paginas), crecimientos rechazados %u\n",
             (unsigned long long)inst.w2c_memory.size, (unsigned long long)inst.w2c_memory.pages, (unsigned)grow_fails);
     return 0;

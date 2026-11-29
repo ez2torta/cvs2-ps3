@@ -226,6 +226,49 @@ static void audio_push(const uint8_t* le, uint32_t n) {
     a_pushed++;
 }
 
+/* ---- the sound's frame on a thread of its own (docs/PLAN-OPTIM-PPU.md, step 5) ----
+   The game's frame is over; the sound is made from what it left, and nothing in the module runs again until it is done:
+   the thread works while the main one builds and sends the picture (rdx_build, the GPU), then sn_join waits for it before
+   the next call into the module (they share its globals, the shadow stack's pointer among them). The same calls in the
+   same order as before, so the sound is the same; only when it runs changes. novsnd.txt: back to one thread. */
+static sys_sem_t sn_go, sn_done;
+static volatile int sn_quit, sn_busy, sn_on;
+static volatile double sn_ms;
+static sys_ppu_thread_t sn_thread;
+static void snd_job(void) {
+    uint64_t ts = now_tb();
+    u32 n = w2c_cvs2_cvs2_snd_frame(&inst), p = w2c_cvs2_cvs2_snd_ptr(&inst);
+    if (a_ok && p && n && n < 4096) audio_push(inst.w2c_memory.data + p, n);
+    sn_ms += ms_since(ts);
+}
+static void snd_thread_main(void* arg) {
+    (void)arg;
+    for (;;) {
+        sysSemWait(sn_go, 0);
+        if (sn_quit) break;
+        snd_job();
+        __sync_synchronize();
+        sysSemPost(sn_done, 1);
+    }
+    sysThreadExit(0);
+}
+static void snd_start(void) {
+    sys_sem_attr_t at;
+    memset(&at, 0, sizeof at);
+    at.attr_protocol = SYS_SEM_ATTR_PROTOCOL; at.attr_pshared = SYS_SEM_ATTR_PSHARED;
+    if (sysSemCreate(&sn_go, &at, 0, 1) != 0 || sysSemCreate(&sn_done, &at, 0, 1) != 0) return;
+    if (sysThreadCreate(&sn_thread, snd_thread_main, NULL, 900, 1u << 20, THREAD_JOINABLE, "snd") == 0) sn_on = 1;
+}
+static void snd_kick(void) { if (sn_on) { sn_busy = 1; __sync_synchronize(); sysSemPost(sn_go, 1); } else snd_job(); }
+static double snd_join(void) {
+    uint64_t t0;
+    if (!sn_busy) return 0.0;
+    t0 = now_tb();
+    sysSemWait(sn_done, 0);
+    sn_busy = 0;
+    return ms_since(t0);
+}
+
 /* heartbeat: every 5 s, where cvs2_init is (counters of the host's calls), into trace.txt; stops when the game is up */
 extern volatile uint32_t tr_create, tr_restart, tr_switch, tr_last_to, tr_rom_off, tr_rom_size;
 static volatile int hb_stop;
@@ -285,7 +328,7 @@ int main(void) {
     unsigned f, k;
     int autoplay = 1, stage = 9;
     uint64_t t_start, tg, tb, td, tw;
-    double sg = 0, sb = 0, sd = 0, sw = 0, wmax = 0, ss = 0;
+    double sg = 0, sb = 0, sd = 0, sw = 0, wmax = 0, ss = 0, sj = 0;
     uint32_t lay[L_WORDS];
     int pending_shot = -1;
     uint32_t pend_dbg = 0;
@@ -364,6 +407,7 @@ int main(void) {
         uint64_t t_pace = now_tb();
         unsigned repeats = 0;
         { FILE* t = fopen(USR "rate.txt", "rb"); if (t) { double v; if (fscanf(t, "%lf", &v) == 1 && (v == 0 || (v >= 50 && v <= 70))) rate = v; fclose(t); } }
+        { FILE* t = fopen(USR "novsnd.txt", "rb"); if (t) { fclose(t); say("sonido en el hilo del juego (novsnd.txt)"); } else { snd_start(); say(sn_on ? "sonido en un hilo propio" : "sonido: no se pudo crear el hilo"); } }
         if (rate > 0) w2c_cvs2_cvs2_set_rate(&inst, (int)(rate * 1000.0 + 0.5));
         sayf("ritmo del juego: %.2f frames/s%s", rate, rate > 0 ? "" : " (uno por refresco)");
         for (f = 0; !quit_req; f++) {
@@ -419,6 +463,7 @@ int main(void) {
                 sayf("depuracion: modo %u (1 sin niebla, 2 sin prueba de z, 4 sin mezcla, 8 plano) desde el frame %u", rdg_dbg, f);
             }
             if (shots_done >= 40) shot = 0;
+            sj += snd_join();
             w2c_cvs2_cvs2_input(&inst, p1, p2, coin, 0);
             tg = now_tb();
             w2c_cvs2_cvs2_frame(&inst, 2 | shot);
@@ -426,12 +471,7 @@ int main(void) {
               /* a stage load that stalls: 30 game frames in a row over 100 ms; capture 5 s after it ends, once per 3000 frames */
               if (gm > 100.0) { slow_run++; if (slow_run >= 30 && f > auto_cool) { auto_cool = f + 3000; say("parada larga del juego (30 frames seguidos)"); } if (slow_run >= 30) auto_last = f; }
               else slow_run = 0; }
-            {
-                uint64_t ts = now_tb();
-                u32 n = w2c_cvs2_cvs2_snd_frame(&inst), p = w2c_cvs2_cvs2_snd_ptr(&inst);
-                if (a_ok && p && n && n < 4096) audio_push(MEM + p, n);
-                ss += ms_since(ts);
-            }
+            snd_kick();
             tb = now_tb();
             rdx_build(MEM, &rf, (int)(f & 1));
             sb += ms_since(tb);
@@ -440,6 +480,7 @@ int main(void) {
             td = now_tb();
             rdg_draw(&rf, foff[cur]);
             sd += ms_since(td);
+            sj += snd_join();       /* the module is next: the picture of the game's own, and the lists begun again */
             if (shot) {
                 /* the game's own picture, now; the RSX ones when the GPU has finished (next frame) */
                 u32 fb = w2c_cvs2_cvs2_fb(&inst);
@@ -477,12 +518,12 @@ int main(void) {
             if (f % 30 == 29) { char tk[48]; snprintf(tk, sizeof tk, "tick %u", f + 1); say(tk); }
             if (f % 120 == 119) {
                 double el = ms_since(t_loop);
-                sayf("frames %u: %.1f fps | repetidos %u | juego %.2f ms | sonido %.2f | build %.2f | gpu-submit %.2f | espera flip %.2f (max %.1f)", f + 1,
-                     120.0 * 1000.0 / el, repeats, sg / 120, ss / 120, sb / 120, sd / 120, sw / 120, wmax);
+                sayf("frames %u: %.1f fps | repetidos %u | juego %.2f ms | sonido %.2f (en su hilo, espera %.2f) | build %.2f | gpu-submit %.2f | espera flip %.2f (max %.1f)", f + 1,
+                     120.0 * 1000.0 / el, repeats, sg / 120, sn_ms / 120, sj / 120, sb / 120, sd / 120, sw / 120, wmax);
                 sayf("audio: ring %u/%u, underruns %u, overruns %u, ajuste %+.3f", aw - ar, ARING, a_under, a_over, a_ratio_adj);
                 sayf("memoria wasm: %.1f MB, crecimientos rechazados %u", (double)inst.w2c_memory.size / 1048576.0, (unsigned)grow_fails);
                 { static uint64_t pr, pb; sayf("rom: %u lecturas, %.1f MB, %.1f ms (max %.1f ms)", (unsigned)(rom_reads - pr), (double)(rom_bytes - pb) / 1048576.0, rom_ms_acc, rom_ms_max); pr = rom_reads; pb = rom_bytes; rom_ms_acc = 0; rom_ms_max = 0; { static uint32_t pc, pr_, ps_; sayf("coro: +%u crear, +%u reiniciar, +%u switch; tex_fail %u", (unsigned)(tr_create - pc), (unsigned)(tr_restart - pr_), (unsigned)(tr_switch - ps_), (unsigned)tfail_acc); pc = tr_create; pr_ = tr_restart; ps_ = tr_switch; tfail_acc = 0; } if (sv_n) { sayf("guardado: %u escrituras, %.1f ms", (unsigned)sv_n, sv_ms); sv_n = 0; sv_ms = 0; } }
-                sg = sb = sd = sw = wmax = ss = 0; t_loop = now_tb();
+                sg = sb = sd = sw = wmax = ss = sj = 0; sn_ms = 0; t_loop = now_tb();
             }
             if (f % 600 == 599 || f == 1 || f == 1000 || f == 1500) {
                 say(rdx_summary(&rf, sb_, sizeof sb_));

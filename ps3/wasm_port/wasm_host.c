@@ -98,6 +98,12 @@ EXPORT("cvs2_input") void cvs2_input(uint32_t p1, uint32_t p2, int coin, int tes
 /* the game's frames a second, in thousandths (59790 = the arcade board's 59.79): each frame's sound and the game's timer
    are 1/rate long, as port/sdl does with cvs2.cfg's rate. 0 leaves the default (59.94) */
 static int rate_milli;
+/* the library's models drop the triangles wholly past a side of the screen before lighting them (rd.h's rd_cull_early):
+   the PSP's back end sets it; the picture is the same, the triangles that gave no pixels never made */
+EXPORT("cvs2_set_cull_early") void cvs2_set_cull_early(int on) {
+    rd_cull_early = on;
+}
+
 EXPORT("cvs2_set_rate") void cvs2_set_rate(int milli) {
     rate_milli = milli;
     if (milli > 0) {
