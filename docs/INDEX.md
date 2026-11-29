@@ -1,0 +1,13 @@
+# Documentación
+
+## El port actual (Naomi nativo)
+- `PLAN-NAOMI-NATIVE.md` — por qué y cómo: decompilación de gibletto → wasm → wasm2c → PS3.
+- `PLAN-OPTIM-PPU.md` — optimización en la PPU (memoria, AltiVec, sonido en hilo) con las mediciones de cada release.
+- `PLAN-GPU-TL.md` — modelos 3D transformados e iluminados en el RSX (experimental).
+- `PLAN-LAUNCHER-MENU.md` — el menú de arranque, controles por jugador, perfiles, marco, resolución 2x.
+- `PLAN-CAUSA-TEXTURAS-STAGE.md` — el bug de texturas en stages y su causa.
+- `BUILD.md` — compilar desde cero. `PLAYING.md` — instalar y usar. `RELEASING.md` — publicar una versión.
+- `UPSTREAM.md` — cómo se relaciona con el código de gibletto.
+
+## Historia (el intento anterior: recompilar la versión de PS2/PSP)
+`PLAN.md`, `ROADMAP.md`, `PHASE0-REPORT.md`, `PHASE1-STATUS.md`, `adr/` y `data/` documentan esa vía, que se abandonó cuando se encontró la decompilación Naomi. Se conservan porque explican decisiones y mediciones (RSX, VU1, SPU, endianness); no describen el producto actual. Las capturas de pantalla de esas pruebas se quitaron del repositorio (son del juego).

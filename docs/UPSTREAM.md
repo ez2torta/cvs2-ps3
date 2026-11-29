@@ -1,4 +1,12 @@
-# Upstream: código de PSP
+# Upstream
+
+## El port actual: gibletto/cvs2-naomi-dc
+
+El código del juego es el de [gibletto/cvs2-naomi-dc](https://github.com/gibletto/cvs2-naomi-dc) (AGPL-3.0), commit `a805a676f18d33135a68c74daef7ce24de09a479` ("Capcom vs. SNK 2 0.3"). `scripts/setup_naomi.sh` lo clona en `build/gib/repo` y aplica `ps3/naomi/upstream.patch` (nuestros cambios: corrutinas y división por cero para wasm, anfitrión de sonido, capa de placa, mallas del GPU). Para subir de versión: cambiar el commit en el script, regenerar el parche (`git add -N` de los archivos nuevos y `git diff --binary`) y reprobar. Este repositorio no contiene datos del juego.
+
+---
+
+## Historia: código de PSP (intento anterior, abandonado)
 
 Este repo **no incluye** el código de PSP ni datos del juego. `upstream/` está en `.gitignore`.
 

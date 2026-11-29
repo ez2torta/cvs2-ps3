@@ -30,7 +30,7 @@ index 4b52cd6..0121318 100644
  
  #endif
 diff --git a/ports/CMakeLists.txt b/ports/CMakeLists.txt
-index d7006c3..3ebd0e9 100644
+index f177cf8..737ab01 100644
 --- a/ports/CMakeLists.txt
 +++ b/ports/CMakeLists.txt
 @@ -129,6 +129,16 @@ set(GAME_OPTIONS
@@ -69,7 +69,7 @@ index d7006c3..3ebd0e9 100644
      else()
          message(FATAL_ERROR "port/sys has coroutines and division by zero for Windows (x86), x86 Linux and 32-bit ARM only")
      endif()
-@@ -406,6 +421,8 @@ elseif(CVS2_SDL3 AND NOT NINTENDO_3DS)
+@@ -409,6 +424,8 @@ elseif(CVS2_SDL3 AND NOT NINTENDO_3DS)
      target_link_libraries(cvs2_port PRIVATE SDL3::SDL3)
  elseif(CVS2_MISTER)
      target_link_libraries(cvs2_port PRIVATE pthread)
@@ -78,7 +78,7 @@ index d7006c3..3ebd0e9 100644
  elseif(NOT NINTENDO_3DS)
      find_package(SDL2 REQUIRED)
      set(SDL_LIBS SDL2::SDL2main SDL2::SDL2)
-@@ -455,6 +472,10 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+@@ -458,6 +475,10 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 4)
      set(UNDERSCORE --underscore)
      set(SYM_PREFIX _)
  endif()
@@ -89,7 +89,7 @@ index d7006c3..3ebd0e9 100644
  function(cvs2_program NAME)
      cmake_parse_arguments(P "TEST" "PROGRAM;SUB;SYMBOLS;POINTERS;TABLE;OTHER;TEAM"
                            "SOURCES;DEFINITIONS;OPTIONS;INCLUDES;HOST;LOCAL;BSS"
-@@ -579,7 +600,7 @@ function(cvs2_program NAME)
+@@ -582,7 +603,7 @@ function(cvs2_program NAME)
                  @${OUT}/game_list.txt @${OUT}/host_list.txt --program=${P_PROGRAM} --prefix=${NAME}
                  --ram-base=${CVS2_RAM_BASE} --pointers=${POINTERS}/${P_POINTERS} --sources=${OUT}/sources.txt
                  ${PLACES}
@@ -109,10 +109,10 @@ index 1fa00c9..352007f 100644
 +nlsndPackLoad	F1 wasm: no sound; 0 is its no-error return (snd_nl.c with sound off)
 +nlsndGetPackInfo	F1 wasm: no sound; the volume read with the driver not inited is 0 (snd_nl.c)
 diff --git a/ports/port/naomi/naomi_board.c b/ports/port/naomi/naomi_board.c
-index e4f5fd9..8d8b898 100644
+index a1d21ca..8db9379 100644
 --- a/ports/port/naomi/naomi_board.c
 +++ b/ports/port/naomi/naomi_board.c
-@@ -143,6 +143,8 @@ int naomi_map_ram(void) {
+@@ -145,6 +145,8 @@ int naomi_map_ram(void) {
          VirtualAlloc((void*)(uintptr_t)SH4_RAM_BASE, SH4_RAM_SIZE, MEM_RESERVE, PAGE_NOACCESS);
      }
      return p == (void*)(uintptr_t)NAOMI_RAM_BASE;
@@ -121,7 +121,7 @@ index e4f5fd9..8d8b898 100644
  #elif defined(__3DS__)
      extern int ctr_ram_mapped;      /* mapped before libctru's heaps (port/ctr/main_3ds.c) */
      return ctr_ram_mapped;
-@@ -362,10 +364,11 @@ void nlWaitVSync(void) {
+@@ -366,10 +368,11 @@ void nlWaitVSync(void) {
  void nlInitInterrupt(void) {
  }
  
@@ -133,8 +133,8 @@ index e4f5fd9..8d8b898 100644
 +    return 0;
  }
  
- /* Shinobi's timer, in microseconds: it follows the frames and moves on a little each read, so a run
-@@ -445,7 +448,7 @@ static int trace_rom(void) {
+ /* Shinobi's timer, in microseconds: it follows the frames, each as long as its sound (snd_set_rate: 16683 at the
+@@ -461,7 +464,7 @@ static int trace_rom(void) {
  }
  
  /* the DIMM board serves the image as a cartridge's ROM */
@@ -143,7 +143,7 @@ index e4f5fd9..8d8b898 100644
      (void)wait;
      if (trace_rom()) {
          host_log("rom %08X -> %08X %X", offset, (uint32_t)(uintptr_t)dst, size);
-@@ -453,14 +456,14 @@ int nlaReadROMDMA(uint32_t offset, char* dst, uint32_t size, int wait) {
+@@ -469,14 +472,14 @@ int nlaReadROMDMA(uint32_t offset, char* dst, uint32_t size, int wait) {
      host_fills++;
  #ifdef __3DS__
      if (ctr_rom_dma(offset, dst, size)) {
@@ -187,7 +187,7 @@ index 638858c..8d04f09 100644
          host_log("image: no %s in %s", missing, path);
          return 0;
 diff --git a/ports/port/naomi/nl_am.c b/ports/port/naomi/nl_am.c
-index 5ba3491..6a538c8 100644
+index 5d22f1d..c73098d 100644
 --- a/ports/port/naomi/nl_am.c
 +++ b/ports/port/naomi/nl_am.c
 @@ -170,6 +170,17 @@ static int user_backup_size;
@@ -373,6 +373,39 @@ index 4cecf23..112d763 100644
          note_missing();
          pass_arm = 2;
      }
+diff --git a/ports/port/sys/coro_wasm.c b/ports/port/sys/coro_wasm.c
+new file mode 100644
+index 0000000..5b44691
+--- /dev/null
++++ b/ports/port/sys/coro_wasm.c
+@@ -0,0 +1,18 @@
++/*
++ * coro_wasm.c  Coroutines for the wasm build: the stacks are the embedder's (wasm has no stack switching), so each
++ * call is an import. The embedder keeps a C stack per coroutine and swaps wasm's shadow stack pointer with it.
++ */
++#include "coro.h"
++
++#define IMPORT(n) __attribute__((import_module("host"), import_name(n)))
++
++IMPORT("coro_self") coro* coro_self(void);
++IMPORT("coro_create") coro* coro_create(void (*fn)(void*), void* arg, unsigned stack_size);
++IMPORT("coro_restart") void coro_restart(coro* c, void (*fn)(void*), void* arg);
++IMPORT("coro_delete") void coro_delete(coro* c);
++IMPORT("coro_switch") void coro_switch(coro* to);
++
++/* the embedder starts a coroutine by calling this export with the function and its argument */
++__attribute__((export_name("coro_entry"))) void coro_entry(void (*fn)(void*), void* arg) {
++    fn(arg);
++}
+diff --git a/ports/port/sys/divzero_wasm.c b/ports/port/sys/divzero_wasm.c
+new file mode 100644
+index 0000000..2c75fbf
+--- /dev/null
++++ b/ports/port/sys/divzero_wasm.c
+@@ -0,0 +1,3 @@
++/* divzero_wasm.c  A division by zero giving 0 (host_divzero_install) is done in the wasm2c output's DIV macros. */
++void host_divzero_install(void) {
++}
 diff --git a/ports/port/tools/gen_host.py b/ports/port/tools/gen_host.py
 index b233f3c..2233123 100644
 --- a/ports/port/tools/gen_host.py

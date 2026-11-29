@@ -10,7 +10,7 @@
 # Las rutas montadas pueden tener espacios, así que los argumentos extra se
 # acumulan ya entrecomillados y se expanden con eval.
 cd "$(dirname "$0")/.." || exit 1
-IMG=${DK_IMAGE:-ps3dev-latest:latest}
+IMG=${DK_IMAGE:-mayo2853/ps3dev-latest:latest}
 EXTRA=
 SEEN=
 

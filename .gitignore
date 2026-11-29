@@ -14,3 +14,11 @@ fs/
 *.pyc
 __pycache__/
 arcade/
+*.chd
+*.cue
+*.gdi
+*.bin
+!ps3/**/*.bin
+SNKGD*
+docs/data/shots/
+build/
