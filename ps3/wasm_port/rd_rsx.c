@@ -13,6 +13,7 @@
 #include "rd_rsx.h"
 
 #include "rx_vp.h"
+#include "rx_vp_tl.h"
 #include "rx_fp_flat.h"
 #include "rx_fp_dec.h"
 #include "rx_fp_mod.h"
@@ -38,6 +39,8 @@ static uint32_t* zb; static uint32_t zoff;
 static uint32_t* ddepth;
 static rsxVertexProgram* vpo = (rsxVertexProgram*)rx_vp_vpo;
 static void* vp_ucode;
+static rsxVertexProgram* vpo_tl = (rsxVertexProgram*)rx_vp_tl_vpo;     /* the one that turns and lights a model */
+static void* vptl_ucode;
 static rsxFragmentProgram* fpo[NP];
 static uint32_t fp_off[NP];
 static RDX_VERT* vbuf[2]; static uint32_t voff[2];
@@ -80,11 +83,113 @@ static double now_ms(void) { return (double)__builtin_ppc_get_timebase() / 79800
 static uint32_t tex_room(int a) { return arena[a].size - arena[a].pos; }
 static const RDX_HOST rhost = { tex_alloc, tex_flush, now_ms, tex_room };
 
+
+/* ---- the models the RSX turns and lights (the library's rd_gpu_tl; docs/PLAN-GPU-TL.md): their meshes, kept in the RSX's
+   memory in one pool, vertices (x y z u v nx ny nz, the colour's bytes r g b a) then triangles' indices (16 bits), all
+   big-endian. A freed mesh's room is given back three frames later: a frame still queued may read it ---- */
+#define MESH_POOL (24u << 20)
+#define MAX_MESHES 4096
+#define MESH_STRIDE 36
+typedef struct { uint32_t voff, ioff, size; int nv, nidx, nspan; struct { uint16_t first, count; uint8_t cull, flat; } span[64]; uint8_t used; } GMESH;
+static GMESH gmesh[MAX_MESHES];
+static uint8_t* mpool; static uint32_t mpool_off;
+static struct { uint32_t off, size; } mfree[512]; static int nmfree;
+static struct { uint32_t off, size, frame; } mdead[1024]; static int nmdead;
+static uint32_t gframe, mesh_made, mesh_freed, mesh_fail, mpool_free, drawn_groups, drawn_gtris;
+static int mesh_hint;
+
+static void mfree_add(uint32_t off, uint32_t size) {
+    int i, j;
+    for (i = 0; i < nmfree && mfree[i].off < off; i++) {}
+    if (i > 0 && mfree[i - 1].off + mfree[i - 1].size == off) { mfree[i - 1].size += size; i--; }
+    else if (nmfree < 512) { for (j = nmfree; j > i; j--) mfree[j] = mfree[j - 1]; mfree[i].off = off; mfree[i].size = size; nmfree++; }
+    else return;
+    if (i + 1 < nmfree && mfree[i].off + mfree[i].size == mfree[i + 1].off) {
+        mfree[i].size += mfree[i + 1].size;
+        for (j = i + 1; j + 1 < nmfree; j++) mfree[j] = mfree[j + 1];
+        nmfree--;
+    }
+}
+static int mpool_alloc(uint32_t size, uint32_t* off) {
+    int i;
+    for (i = 0; i < nmfree; i++) {
+        if (mfree[i].size >= size) {
+            *off = mfree[i].off;
+            mfree[i].off += size; mfree[i].size -= size;
+            if (mfree[i].size == 0) { int j; for (j = i; j + 1 < nmfree; j++) mfree[j] = mfree[j + 1]; nmfree--; }
+            mpool_free -= size;
+            return 1;
+        }
+    }
+    return 0;
+}
+static void mesh_reap(void) {
+    int i = 0;
+    while (i < nmdead) {
+        if (gframe >= mdead[i].frame + 3) {
+            mfree_add(mdead[i].off, mdead[i].size);
+            mpool_free += mdead[i].size;
+            mdead[i] = mdead[--nmdead];
+        } else i++;
+    }
+}
+static uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+static void put_be32(uint8_t* d, uint32_t v) { d[0] = (uint8_t)(v >> 24); d[1] = (uint8_t)(v >> 16); d[2] = (uint8_t)(v >> 8); d[3] = (uint8_t)v; }
+
+/* mem + m: the module's NL_MESH (kind, nv, ntri, nspan, v, idx, span: 32-bit words and pointers, little-endian) */
+int rdg_mesh_make(const uint8_t* mem, uint32_t m) {
+    const uint8_t* h = mem + m;
+    int nv = (int)le32(h + 4), ntri = (int)le32(h + 8), nspan = (int)le32(h + 12), k, id = -1;
+    uint32_t vp = le32(h + 16), ip = le32(h + 20), sp = le32(h + 24), vsize, isize, size, off;
+    GMESH* g;
+    uint8_t* d;
+    if (!mpool || nv <= 0 || nv > 4096 || ntri <= 0 || ntri > 4096 || nspan <= 0 || nspan > 64) { mesh_fail++; return -1; }
+    vsize = ((uint32_t)nv * MESH_STRIDE + 15u) & ~15u;
+    isize = ((uint32_t)ntri * 6u + 15u) & ~15u;
+    size = vsize + isize;
+    mesh_reap();
+    for (k = 0; k < MAX_MESHES; k++) {
+        int c = (mesh_hint + k) % MAX_MESHES;
+        if (!gmesh[c].used) { id = c; break; }
+    }
+    if (id < 0 || !mpool_alloc(size, &off)) { mesh_fail++; return -1; }
+    mesh_hint = (id + 1) % MAX_MESHES;
+    g = &gmesh[id];
+    g->used = 1; g->nv = nv; g->nidx = ntri * 3; g->nspan = nspan; g->size = size;
+    g->voff = mpool_off + off; g->ioff = g->voff + vsize;
+    d = mpool + off;
+    for (k = 0; k < nv; k++) {
+        const uint8_t* s = mem + vp + (uint32_t)k * MESH_STRIDE;
+        uint8_t* o = d + (uint32_t)k * MESH_STRIDE;
+        int w;
+        for (w = 0; w < 8; w++) put_be32(o + w * 4, le32(s + w * 4));
+        o[32] = s[34]; o[33] = s[33]; o[34] = s[32]; o[35] = s[35];        /* ARGB in a little-endian word: B G R A in memory */
+    }
+    d += vsize;
+    for (k = 0; k < ntri * 3; k++) { const uint8_t* s = mem + ip + (uint32_t)k * 2; d[k * 2] = s[1]; d[k * 2 + 1] = s[0]; }
+    for (k = 0; k < nspan; k++) {
+        const uint8_t* s = mem + sp + (uint32_t)k * 6;
+        g->span[k].first = (uint16_t)(s[0] | s[1] << 8); g->span[k].count = (uint16_t)(s[2] | s[3] << 8); g->span[k].cull = s[4]; g->span[k].flat = s[5];
+    }
+    __sync_synchronize();
+    mesh_made++;
+    return id;
+}
+void rdg_mesh_free(int id) {
+    GMESH* g;
+    if (id < 0 || id >= MAX_MESHES || !gmesh[id].used) return;
+    g = &gmesh[id];
+    g->used = 0;
+    if (nmdead < 1024) { mdead[nmdead].off = g->voff - mpool_off; mdead[nmdead].size = g->size; mdead[nmdead].frame = gframe; nmdead++; }
+    mesh_freed++;
+}
+uint32_t rdg_mesh_room(void) { return mpool_free; }
+
 int rdg_init(void* gcm_ctx, uint32_t w, uint32_t h, uint32_t pitch, const uint32_t* layout, void (*say)(const char*)) {
     int i;
     char b[128];
     ctx = (gcmContextData*)gcm_ctx; dw = w; dh = h; dpitch = pitch;
-    { uint32_t sz; rsxVertexProgramGetUCode(vpo, &vp_ucode, &sz); }
+    { uint32_t sz; rsxVertexProgramGetUCode(vpo, &vp_ucode, &sz); rsxVertexProgramGetUCode(vpo_tl, &vptl_ucode, &sz); }
     if (load_fp(P_FLAT, rx_fp_flat_fpo) || load_fp(P_DEC, rx_fp_dec_fpo) || load_fp(P_MOD, rx_fp_mod_fpo) ||
         load_fp(P_MODA, rx_fp_moda_fpo) || load_fp(P_DECA, rx_fp_deca_fpo) ||
         load_fp(P_DA, rx_fp_dbga_fpo) || load_fp(P_DB, rx_fp_dbgb_fpo) || load_fp(P_DC, rx_fp_dbgc_fpo) || load_fp(P_DD, rx_fp_dbgd_fpo) || load_fp(P_DE, rx_fp_dbge_fpo)) { say("rdg: sin memoria para fp"); return -1; }
@@ -103,6 +208,9 @@ int rdg_init(void* gcm_ctx, uint32_t w, uint32_t h, uint32_t pitch, const uint32
         snprintf(b, sizeof b, "rdg: arena de texturas %d: %u MB", i, arena[i].size >> 20);
         say(b);
     }
+    mpool = alloc_rsx(128, MESH_POOL, &mpool_off);
+    if (mpool) { mfree[0].off = 0; mfree[0].size = MESH_POOL; nmfree = 1; mpool_free = MESH_POOL; say("rdg: fondo de mallas de modelos: 24 MB"); }
+    else say("rdg: sin memoria para mallas de modelos (el T&L en el RSX no funcionara)");
     rdx_init(&rhost, layout);
     say("rdg: backend RSX listo");
     return 0;
@@ -181,6 +289,46 @@ static void flat_state(void) {
     rsxSetColorMask(ctx, GCM_COLOR_MASK_R | GCM_COLOR_MASK_G | GCM_COLOR_MASK_B | GCM_COLOR_MASK_A);
 }
 
+
+static int cull_flip;
+static void draw_group(const RDX_GROUP* g, float depth_a, float depth_c) {
+    const GMESH* me;
+    float c[9][4];
+    int k;
+    if (g->mesh < 0 || g->mesh >= MAX_MESHES || !gmesh[g->mesh].used) return;
+    me = &gmesh[g->mesh];
+    c[0][0] = g->m[0]; c[0][1] = g->m[4]; c[0][2] = g->m[8];  c[0][3] = g->m[12];
+    c[1][0] = g->m[1]; c[1][1] = g->m[5]; c[1][2] = g->m[9];  c[1][3] = g->m[13];
+    c[2][0] = g->m[2]; c[2][1] = g->m[6]; c[2][2] = g->m[10]; c[2][3] = g->m[14];
+    c[3][0] = g->l[0]; c[3][1] = g->l[1]; c[3][2] = g->l[2];  c[3][3] = g->ambient;
+    c[4][0] = g->face[0]; c[4][1] = g->face[1]; c[4][2] = g->face[2]; c[4][3] = g->face[3];
+    c[5][0] = g->kind == 2 ? 1.0f : 0.0f; c[5][1] = g->kind == 1 ? 1.0f : 0.0f; c[5][2] = 0; c[5][3] = 0;
+    c[6][0] = c[6][1] = c[6][2] = c[6][3] = 1.0f;
+    c[7][0] = 2.0f / 640.0f; c[7][1] = 2.0f / 480.0f; c[7][2] = 0; c[7][3] = 0;
+    c[8][0] = depth_a; c[8][1] = depth_c; c[8][2] = 0; c[8][3] = 0;
+    rsxLoadVertexProgramParameterBlock(ctx, 0, 9, &c[0][0]);
+    rsxInvalidateVertexCache(ctx);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_POS, 0, me->voff, MESH_STRIDE, 3, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX0, 0, me->voff + 12, MESH_STRIDE, 2, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX1, 0, me->voff + 20, MESH_STRIDE, 3, GCM_VERTEX_DATA_TYPE_F32, GCM_LOCATION_RSX);
+    rsxBindVertexArrayAttrib(ctx, GCM_VERTEX_ATTRIB_TEX2, 0, me->voff + 32, MESH_STRIDE, 4, GCM_VERTEX_DATA_TYPE_U8, GCM_LOCATION_RSX);
+    for (k = 0; k < me->nspan; k++) {
+        int cull = me->span[k].cull;
+        if (me->span[k].count == 0) continue;
+        if (cull >= 2) {
+            /* 2 drops what the game's area (in pixels) says is negative, 3 positive: with the front face counter-clockwise, the back's and the front's */
+            rsxSetFrontFace(ctx, GCM_FRONTFACE_CCW);
+            rsxSetCullFace(ctx, (cull == 2) != (cull_flip != 0) ? GCM_CULL_BACK : GCM_CULL_FRONT);
+            rsxSetCullFaceEnable(ctx, GCM_TRUE);
+        } else rsxSetCullFaceEnable(ctx, GCM_FALSE);
+        rsxDrawIndexArray(ctx, GCM_TYPE_TRIANGLES, me->ioff + (uint32_t)me->span[k].first * 6u, (uint32_t)me->span[k].count * 3u, GCM_INDEX_TYPE_16B, GCM_LOCATION_RSX);
+        drawn_gtris += me->span[k].count;
+    }
+    rsxSetCullFaceEnable(ctx, GCM_FALSE);
+    drawn_groups++;
+}
+void rdg_set_cull_flip(int v) { cull_flip = v; }
+
 void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
     uint32_t i, total = f->nverts + 6, base = voff[par];
     RDX_VERT* vb = vbuf[par];
@@ -209,13 +357,14 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
         const RDX_BATCH* b = &f->batches[i];
         int p, first = (int)b->first + 6;
         uint32_t cnt = b->count;
-        if ((uint32_t)first + cnt > MAX_VERTS) break;
+        if (!b->is_group && (uint32_t)first + cnt > MAX_VERTS) break;
         if (b->has_tex && !(rdg_dbg & 8)) {
             static const int8_t prog_of[4] = { P_DEC, P_MOD, P_DECA, P_MODA };   /* RD_DECAL, MODULATE, DECAL_ALPHA, MODULATE_ALPHA */
             p = prog_of[b->shading & 3];
         } else p = P_FLAT;
         if (rdg_dbg & 0x1F0) p = (rdg_dbg & 16) ? P_DA : (rdg_dbg & 32) ? P_DB : (rdg_dbg & 64) ? P_DC : (rdg_dbg & 128) ? P_DD : P_DE;
         use_prog(p);
+        if (b->is_group) rsxLoadVertexProgram(ctx, vpo_tl, vptl_ucode);
         if (b->has_tex && (!(rdg_dbg & 8) || (rdg_dbg & 16) || (rdg_dbg & 256))) {
             const RDX_TEX* t = &f->tex[b->tex];
             load_tex(t, b->bilinear, b->wrap_u, b->wrap_v);
@@ -232,6 +381,12 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
         } else rsxSetBlendEnable(ctx, GCM_FALSE);
         if (b->punch) { rsxSetAlphaTestEnable(ctx, GCM_TRUE); rsxSetAlphaFunc(ctx, GCM_GEQUAL, 128); }
         else rsxSetAlphaTestEnable(ctx, GCM_FALSE);
+        if (b->is_group) {
+            draw_group(&f->groups[b->first], f->depth_a, f->depth_c);
+            bind_arrays(base);          /* the triangles of the CPU again */
+            drawn_batches++;
+            continue;
+        }
         rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, (uint32_t)first, cnt);
         drawn_batches++; drawn_verts += cnt;
     }
@@ -275,10 +430,11 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
         }
     }
     par ^= 1;
+    gframe++;
 }
 
 const uint32_t* rdg_rt(void) { return rt; }
 void rdg_stats(char* buf, int n) {
-    snprintf(buf, (size_t)n, "rdg: batches=%u verts=%u drop_verts=%u arena flush=%u tex_full=%u arena_pico=%u KB", drawn_batches, drawn_verts,
-             dropped_verts, flushes, texfull, arena_peak >> 10);
+    snprintf(buf, (size_t)n, "rdg: batches=%u verts=%u drop_verts=%u arena flush=%u tex_full=%u arena_pico=%u KB | modelos: %u grupos, %u triangulos, mallas hechas %u liberadas %u fallidas %u, libre %u KB",
+             drawn_batches, drawn_verts, dropped_verts, flushes, texfull, arena_peak >> 10, drawn_groups, drawn_gtris, mesh_made, mesh_freed, mesh_fail, mpool_free >> 10);
 }

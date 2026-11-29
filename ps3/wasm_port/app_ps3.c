@@ -408,6 +408,8 @@ int main(void) {
         unsigned repeats = 0;
         { FILE* t = fopen(USR "rate.txt", "rb"); if (t) { double v; if (fscanf(t, "%lf", &v) == 1 && (v == 0 || (v >= 50 && v <= 70))) rate = v; fclose(t); } }
         { FILE* t = fopen(USR "novsnd.txt", "rb"); if (t) { fclose(t); say("sonido en el hilo del juego (novsnd.txt)"); } else { snd_start(); say(sn_on ? "sonido en un hilo propio" : "sonido: no se pudo crear el hilo"); } }
+        { FILE* t = fopen(USR "gputl.txt", "rb"); if (t) { fclose(t); w2c_cvs2_cvs2_set_gpu_tl(&inst, 1); say("modelos 3D en el RSX (gputl.txt)"); } }
+        { FILE* t = fopen(USR "cullflip.txt", "rb"); if (t) { fclose(t); rdg_set_cull_flip(1); say("culling de los modelos invertido (cullflip.txt)"); } }
         if (rate > 0) w2c_cvs2_cvs2_set_rate(&inst, (int)(rate * 1000.0 + 0.5));
         sayf("ritmo del juego: %.2f frames/s%s", rate, rate > 0 ? "" : " (uno por refresco)");
         for (f = 0; !quit_req; f++) {

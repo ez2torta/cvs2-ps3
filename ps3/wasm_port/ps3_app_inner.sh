@@ -12,7 +12,7 @@ python3 /src/ps3/wasm_port/patch_w2c.py --mem w2cr/wasm-rt-mem-impl.c w2cr/wasm-
 FIXMEM=${CVS2_FIXEDMEM-134217728}; MEMDEF=${FIXMEM:+-DCVS2_FIXEDMEM=$FIXMEM}
 python3 /src/ps3/wasm_port/gen_stubs.py w2cr/cvs2.h /src/ps3/wasm_port/mine.txt > w2cr/stubs.c
 cd w2cr
-for v in rx_vp; do $P/bin/cgcomp -a -v /src/ps3/wasm_port/shaders/$v.asm $v.vpo; python3 /src/ps3/rsxtest/bin2h.py $v.vpo ${v}_vpo > $v.h; done
+for v in rx_vp rx_vp_tl; do $P/bin/cgcomp -a -v /src/ps3/wasm_port/shaders/$v.asm $v.vpo; python3 /src/ps3/rsxtest/bin2h.py $v.vpo ${v}_vpo > $v.h; done
 for v in rx_fp_flat rx_fp_dec rx_fp_mod rx_fp_moda rx_fp_deca rx_fp_dbga rx_fp_dbgb rx_fp_dbgc rx_fp_dbgd rx_fp_dbge; do $P/bin/cgcomp -a -f /src/ps3/wasm_port/shaders/$v.asm $v.fpo; python3 /src/ps3/rsxtest/bin2h.py $v.fpo ${v}_fpo > $v.h; done
 cat > cc.sh <<EOS
 #!/bin/sh

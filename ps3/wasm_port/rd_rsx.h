@@ -8,4 +8,9 @@ extern uint32_t rdg_dbg;
 void rdg_draw(RDX_FRAME* f, uint32_t disp_off);
 const uint32_t* rdg_rt(void);
 void rdg_stats(char* buf, int n);
+/* the meshes of models the RSX turns and lights (the library's rd_gpu_tl): made from the module's NL_MESH at mem + m, an id or -1 */
+int rdg_mesh_make(const uint8_t* mem, uint32_t m);
+void rdg_mesh_free(int id);
+uint32_t rdg_mesh_room(void);
+void rdg_set_cull_flip(int v);
 #endif

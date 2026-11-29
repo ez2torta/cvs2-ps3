@@ -15,3 +15,6 @@ w2c_env_host_try
 w2c_env_host_throw
 w2c_env_host_save_read
 w2c_env_host_save_write
+w2c_env_host_gpu_mesh_make
+w2c_env_host_gpu_mesh_free
+w2c_env_host_gpu_mesh_room

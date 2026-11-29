@@ -106,21 +106,27 @@ EXPORT("cvs2_set_cull_early") void cvs2_set_cull_early(int on) {
 
 /* models the back end turns and lights (rd.h's rd_gpu_tl): for now only counted, to see how much of the game's work it would
    take away (docs/PLAN-GPU-TL.md); the meshes are kept by the host once it draws them */
-static int gpu_next, gpu_made, gpu_freed;
+static int gpu_made, gpu_freed;
 static uint32_t gpu_groups, gpu_tris, gpu_max, gpu_frames;
 static uint16_t gpu_ntri[4096];
+/* the host keeps the meshes (it copies the data now: the library's buffer is used again) */
+IMPORT("host_gpu_mesh_make") extern int host_gpu_mesh_make(const NL_MESH* m);
+IMPORT("host_gpu_mesh_free") extern void host_gpu_mesh_free(int id);
+IMPORT("host_gpu_mesh_room") extern uint32_t host_gpu_mesh_room(void);
 int __wrap_rd_gpu_mesh_make(const NL_MESH* m) {
-    int id = gpu_next++ & 4095;
-    gpu_ntri[id] = (uint16_t)m->ntri;
-    gpu_made++;
+    int id = host_gpu_mesh_make(m);
+    if (id >= 0 && id < 4096) {
+        gpu_ntri[id] = (uint16_t)m->ntri;
+        gpu_made++;
+    }
     return id;
 }
 void __wrap_rd_gpu_mesh_free(int id) {
-    (void)id;
+    host_gpu_mesh_free(id);
     gpu_freed++;
 }
 uint32_t __wrap_rd_gpu_mesh_room(void) {
-    return 1u << 26;
+    return host_gpu_mesh_room();
 }
 EXPORT("cvs2_set_gpu_tl") void cvs2_set_gpu_tl(int on) {
     rd_gpu_tl = on;
@@ -191,6 +197,23 @@ EXPORT("cvs2_rd_layout") void cvs2_rd_layout(uint32_t* o) {
     o[17] = (uint32_t)(uintptr_t)rd_palette;
     o[18] = (uint32_t)(uintptr_t)&rd_fog;
     o[19] = (uint32_t)(uintptr_t)&rd_frame;
+    o[20] = offsetof(RD_FRAME, puts);
+    o[21] = offsetof(RD_FRAME, nputs);
+    o[22] = offsetof(RD_FRAME, groups);
+    o[23] = offsetof(RD_FRAME, ngroups);
+    o[24] = sizeof(RD_GPU_PUT);
+    o[25] = sizeof(RD_GPU_DRAW);
+    o[26] = offsetof(RD_GPU_DRAW, put);
+    o[27] = offsetof(RD_GPU_DRAW, state);
+    o[28] = offsetof(RD_GPU_DRAW, at);
+    o[29] = offsetof(RD_GPU_DRAW, g) + offsetof(RD_GPU_GROUP, mesh);
+    o[30] = offsetof(RD_GPU_DRAW, g) + offsetof(RD_GPU_GROUP, kind);
+    o[31] = offsetof(RD_GPU_DRAW, g) + offsetof(RD_GPU_GROUP, face);
+    o[32] = offsetof(RD_GPU_DRAW, g) + offsetof(RD_GPU_GROUP, l);
+    o[33] = offsetof(RD_GPU_DRAW, g) + offsetof(RD_GPU_GROUP, ambient);
+    o[34] = offsetof(RD_GPU_DRAW, g) + offsetof(RD_GPU_GROUP, wlo);
+    o[35] = offsetof(RD_GPU_DRAW, g) + offsetof(RD_GPU_GROUP, whi);
+    o[36] = offsetof(RD_GPU_PUT, near_w);
     (void)st; (void)t;
 }
 

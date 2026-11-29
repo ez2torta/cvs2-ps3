@@ -316,6 +316,37 @@ static int cmp_sk(const void* a, const void* b) {
 static SK* sorted;
 static uint32_t maxsorted;
 
+
+/* a new batch for the state at sa in list: the pipeline's settings and its texture */
+static RDX_BATCH* make_batch(RDX_FRAME* f, const uint8_t* m, uint32_t sa, int list, int arena, RDX_STATS* st) {
+    uint8_t s_depth = m[sa + 1], s_zwrite = m[sa + 2], s_src = m[sa + 3], s_dst = m[sa + 4], s_shading = m[sa + 5], s_tex_alpha = m[sa + 7],
+            s_bil = m[sa + 8], s_off = m[sa + 9], s_fog = m[sa + 11], s_uv = m[sa + 12], s_origin = m[sa + 15];
+    uint32_t ta2 = rd32(m, sa + lay[L_S_TEX]);
+    RDX_BATCH* b;
+    if (f->nbatches == f->maxbatches) {
+        f->maxbatches = f->maxbatches ? f->maxbatches * 2 : 2048;
+        f->batches = realloc(f->batches, (size_t)f->maxbatches * sizeof *f->batches);
+    }
+    b = &f->batches[f->nbatches++];
+    memset(b, 0, sizeof *b);
+    b->first = f->nverts; b->list = (uint8_t)list; b->shading = s_shading; b->tex_alpha = s_tex_alpha;
+    b->depth_func = s_depth; b->zwrite = list == 0 ? s_zwrite : (list == 1 ? 1 : 0);
+    b->src = s_src; b->dst = s_dst;
+    b->blend = list != 0 && !(s_src == 1 && s_dst == 0);
+    b->bilinear = s_bil;
+    b->wrap_u = s_uv & 2 ? 2 : s_uv & 8 ? 1 : 0;
+    b->wrap_v = s_uv & 1 ? 2 : s_uv & 4 ? 1 : 0;
+    b->punch = list == 1; b->fog = s_fog; b->offset = s_off; b->origin = s_origin;
+    b->tex = -1;
+    if (ta2) {
+        int fmt = (int)rd32(m, ta2 + lay[L_T_FORMAT]);
+        st->fmt_count[fmt & 7]++;
+        b->tex = texture(m, ta2, (int)rd16(m, sa + lay[L_S_PALETTE]), s_tex_alpha, arena, st);
+        b->has_tex = b->tex >= 0;
+    }
+    return b;
+}
+
 void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
     uint32_t frame = rd32(m, lay[L_RD_FRAME_PTR]);
     uint32_t nstates = rd32(m, frame + lay[L_F_NSTATES]);
@@ -323,6 +354,8 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
     int k;
     RDX_STATS* st = &f->st;
     float zl = 1.0f, zh = 2.0f;
+    uint32_t glist_n[3] = { 0, 0, 0 }, glist[3][RDX_MAX_GROUPS], gat[RDX_MAX_GROUPS], gsa[RDX_MAX_GROUPS], gi;
+    float gzl = 3.0e38f, gzh = 0.0f;
     uint32_t last_state[3] = { ~0u, ~0u, ~0u };
     double t0 = nowms(), t1, t2, tsort = 0;
     if (!five[31]) for (k = 0; k < 32; k++) five[k] = (uint8_t)(k * 255 / 31);
@@ -346,6 +379,39 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
         { uint32_t c = rd32(m, lay[L_FOG] + 512); fog_r = (float)(c >> 16 & 255) / 255.0f; fog_g = (float)(c >> 8 & 255) / 255.0f; fog_b = (float)(c & 255) / 255.0f; }
         fog_on = mx != 0.0f && !rdx_nofog;
         st->fog_tmax = mx; st->fog_color = rd32(m, lay[L_FOG] + 512); st->fog_density = rdf(m, lay[L_FOG] + 516);
+    }
+    /* the models the RSX turns and lights (rd_gpu_tl): where each is drawn among its list's triangles, and its 1/w range */
+    f->ngroups = 0;
+    if (lay[L_F_NGROUPS]) {
+        uint32_t ng = rd32(m, frame + lay[L_F_NGROUPS]), np = rd32(m, frame + lay[L_F_NPUTS]);
+        for (gi = 0; gi < ng && f->ngroups < RDX_MAX_GROUPS; gi++) {
+            uint32_t ga = frame + lay[L_F_GROUPS] + gi * lay[L_GRP_SIZE];
+            uint32_t put = rd16(m, ga + lay[L_G_PUT]), state = rd16(m, ga + lay[L_G_STATE]), sa, pa;
+            int list;
+            RDX_GROUP* g;
+            float wlo, whi, fa, fr, fg, fb;
+            if (put >= np || state >= nstates) continue;
+            sa = frame + lay[L_F_STATES] + state * lay[L_STATE_SIZE];
+            list = m[sa];
+            if (list > 2) continue;
+            g = &f->groups[f->ngroups];
+            g->mesh = (int)rd32(m, ga + lay[L_G_MESH]); g->kind = (int)rd32(m, ga + lay[L_G_KIND]);
+            fa = rdf(m, ga + lay[L_G_FACE]); fr = rdf(m, ga + lay[L_G_FACE] + 4); fg = rdf(m, ga + lay[L_G_FACE] + 8); fb = rdf(m, ga + lay[L_G_FACE] + 12);
+            g->face[0] = fr; g->face[1] = fg; g->face[2] = fb; g->face[3] = fa;
+            for (k = 0; k < 3; k++) g->l[k] = rdf(m, ga + lay[L_G_L] + (uint32_t)k * 4);
+            g->ambient = rdf(m, ga + lay[L_G_AMBIENT]);
+            pa = frame + lay[L_F_PUTS] + put * lay[L_PUT_SIZE];
+            for (k = 0; k < 16; k++) g->m[k] = rdf(m, pa + (uint32_t)k * 4);
+            wlo = rdf(m, ga + lay[L_G_WLO]); whi = rdf(m, ga + lay[L_G_WHI]);
+            if (wlo > 0.0f && whi >= wlo && whi < 1e30f) {
+                float z0 = 1.0f / whi, z1 = 1.0f / wlo;
+                if (z0 > 1e-30f && z0 < gzl) gzl = z0;
+                if (z1 < 1e30f && z1 > gzh) gzh = z1;
+            }
+            gat[f->ngroups] = rd32(m, ga + lay[L_G_AT]); gsa[f->ngroups] = sa;
+            glist[list][glist_n[list]++] = f->ngroups;
+            f->ngroups++;
+        }
     }
     /* the frame's 1/w range, from every corner with a usable one. A positive float's bits keep its order, so it is all
        integer compares: no float register, no trip through memory */
@@ -371,11 +437,23 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
                 if (b > minb && b < maxb) { if (b < zlb) zlb = b; if (b > zhb) zhb = b; }
             }
         }
+        if (gzh > 0.0f) {
+            uint32_t b0, b1;
+            memcpy(&b0, &gzl, 4); memcpy(&b1, &gzh, 4);
+            if (b0 < zlb) zlb = b0;
+            if (b1 > zhb) zhb = b1;
+        }
         if (zhb == 0) { zl = 1.0f; zh = 2.0f; } else { memcpy(&zl, &zlb, 4); memcpy(&zh, &zhb, 4); }
     }
     /* a margin: the lowest and highest values keep a level to themselves */
     zlo_ = zl * 0.5f; zhi_ = zh * 2.0f;
     st->zlo = zl; st->zhi = zh;
+    {
+        uint32_t lob = zbits(zlo_), hib = zbits(zhi_);
+        double l0 = (double)lob / 8388608.0 - 127.0, r = (double)(hib > lob ? hib - lob : 1u) / 8388608.0, a = 2.0 / r;
+        f->depth_a = (float)a;
+        f->depth_c = (float)(-(1.0 + l0) * a - 1.0);
+    }
 #ifdef RDX_VMX
     {
         uint32_t lob = zbits(zlo_), hib = zbits(zhi_);
@@ -438,14 +516,23 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
             }
             { double ts = nowms(); qsort(sorted, n, sizeof *sorted, cmp_sk); tsort += nowms() - ts; }
         }
-        for (i = 0; i < n; i++) {
-            uint32_t ta = tp + (list == 2 ? sorted[i].idx : i) * lay[L_TRI_SIZE];
-            uint32_t state = rd16(m, ta);
-            uint32_t sa;
+        uint32_t gp = 0;
+        for (i = 0; ; i++) {
+            uint32_t ta, state, sa;
+            /* the models drawn at this place among the list's triangles */
+            while (gp < glist_n[list] && gat[glist[list][gp]] <= i) {
+                uint32_t gk = glist[list][gp++];
+                RDX_BATCH* gb = make_batch(f, m, gsa[gk], list, arena, st);
+                gb->is_group = 1; gb->first = gk;
+                cur = NULL; cur_state = ~0u; last_state[list] = ~0u;
+            }
+            if (i >= n) break;
+            ta = tp + (list == 2 ? sorted[i].idx : i) * lay[L_TRI_SIZE];
             RDX_VERT* o;
             int rc, flatz = 0;
             uint8_t s_list, s_depth, s_zwrite, s_src, s_dst, s_shading, s_use_alpha, s_tex_alpha, s_bil, s_off, s_flat, s_fog,
                 s_uv, s_cull, s_origin;
+            state = rd16(m, ta);
             if (state >= nstates) { st->dropped_pool++; continue; }
             sa = frame + lay[L_F_STATES] + state * lay[L_STATE_SIZE];
             s_list = m[sa]; s_depth = m[sa + 1]; s_zwrite = m[sa + 2]; s_src = m[sa + 3]; s_dst = m[sa + 4];
@@ -467,30 +554,7 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
             if (s_flat) st->tris_flat++;
             if (flatz) st->flat_layers++;
             if (cur == NULL || cur_state != state || last_state[list] != state) {
-                uint32_t ta2 = rd32(m, sa + lay[L_S_TEX]);
-                RDX_BATCH* b;
-                if (f->nbatches == f->maxbatches) {
-                    f->maxbatches = f->maxbatches ? f->maxbatches * 2 : 2048;
-                    f->batches = realloc(f->batches, (size_t)f->maxbatches * sizeof *f->batches);
-                }
-                b = &f->batches[f->nbatches++];
-                memset(b, 0, sizeof *b);
-                b->first = f->nverts; b->list = (uint8_t)list; b->shading = s_shading; b->tex_alpha = s_tex_alpha;
-                b->depth_func = s_depth; b->zwrite = list == 0 ? s_zwrite : (list == 1 ? 1 : 0);
-                b->src = s_src; b->dst = s_dst;
-                b->blend = list != 0 && !(s_src == 1 && s_dst == 0);
-                b->bilinear = s_bil;
-                b->wrap_u = s_uv & 2 ? 2 : s_uv & 8 ? 1 : 0;
-                b->wrap_v = s_uv & 1 ? 2 : s_uv & 4 ? 1 : 0;
-                b->punch = list == 1; b->fog = s_fog; b->offset = s_off; b->origin = s_origin;
-                b->tex = -1;
-                if (ta2) {
-                    int fmt = (int)rd32(m, ta2 + lay[L_T_FORMAT]);
-                    st->fmt_count[fmt & 7]++;
-                    b->tex = texture(m, ta2, (int)rd16(m, sa + lay[L_S_PALETTE]), s_tex_alpha, arena, st);
-                    b->has_tex = b->tex >= 0;
-                }
-                cur = b; cur_state = state; last_state[list] = state;
+                cur = make_batch(f, m, sa, list, arena, st); cur_state = state; last_state[list] = state;
             }
             f->nverts += 3;
             cur->count += 3;

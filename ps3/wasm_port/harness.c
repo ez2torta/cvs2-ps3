@@ -306,6 +306,19 @@ u32 w2c_env_host_save_write(struct w2c_env* i, u32 name, u32 p, u32 size) {
     return ok;
 }
 u32 w2c_env_host_rom_size(struct w2c_env* i) { (void)i; return rom_size; }
+/* the meshes the library hands to a back end that turns and lights models (rd_gpu_tl): the app's RSX keeps them in its
+   memory; the PC's null back end only gives ids */
+#ifdef CVS2_APP
+#include "rd_rsx.h"
+u32 w2c_env_host_gpu_mesh_make(struct w2c_env* i, u32 m) { (void)i; return (u32)rdg_mesh_make(MEM, m); }
+void w2c_env_host_gpu_mesh_free(struct w2c_env* i, u32 id) { (void)i; rdg_mesh_free((int)id); }
+u32 w2c_env_host_gpu_mesh_room(struct w2c_env* i) { (void)i; return rdg_mesh_room(); }
+#else
+static u32 pc_mesh_next;
+u32 w2c_env_host_gpu_mesh_make(struct w2c_env* i, u32 m) { (void)i; (void)m; return pc_mesh_next++ & 4095; }
+void w2c_env_host_gpu_mesh_free(struct w2c_env* i, u32 id) { (void)i; (void)id; }
+u32 w2c_env_host_gpu_mesh_room(struct w2c_env* i) { (void)i; return 1u << 26; }
+#endif
 u32 w2c_env_syRtcGetDate(struct w2c_env* i, u32 p) { (void)i; (void)p; return 0; }
 
 /* the module's memory is little-endian on every host (patch_w2c.py): its words read and written as such */
