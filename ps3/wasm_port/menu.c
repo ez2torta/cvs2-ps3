@@ -13,7 +13,7 @@
 #define C_SEL    RGBA(255, 214, 90, 70)
 
 enum { N_UP = 1, N_DOWN = 2, N_LEFT = 4, N_RIGHT = 8, N_OK = 16, N_BACK = 32, N_START = 64, N_TRI = 128 };
-enum { S_MAIN, S_EDIT, S_MAP, S_OPT, S_CRED, S_KEY };
+enum { S_MAIN, S_EDIT, S_MAP, S_OPT, S_CRED, S_KEY, S_ADV };
 
 static struct {
     const MENU_HOST* h;
@@ -162,7 +162,7 @@ static void draw_main(void) {
 }
 
 /* ---------- the profile editor ---------- */
-static const char* const ed_items[] = { "Perfil", "Stick izquierdo", "   zona muerta", "   ocho direcciones", "Stick derecho", "   zona muerta", "   ocho direcciones", "Mando", "Botones y atajos…", "Guardar", "Guardar como…", "Borrar perfil", "Atrás" };
+static const char* const ed_items[] = { "Perfil", "Stick izquierdo", "   zona muerta", "   ocho direcciones", "Stick derecho", "   zona muerta", "   ocho direcciones", "Mando", "Botones y atajos...", "Guardar", "Guardar como...", "Borrar perfil", "Atrás" };
 #define ED_N 13
 static void draw_stick(int cx, int cy, int r, const IN_PROFILE* p, int side, const PAD_RAW* raw) {
     int on = p->stick_on[side], dz = p->deadzone[side] * r / 100;
@@ -298,28 +298,41 @@ static void draw_map(void) {
 }
 
 /* ---------- options / credits / keyboard ---------- */
-static const char* const opt_items[] = { "Pasar solas las pantallas iniciales", "Modelos 3D en el RSX (experimento)", "Sonido en un hilo propio", "Depuración (atajos y registro)", "Marco lateral", "Imagen del juego", "Restaurar valores de fábrica", "Atrás" };
-#define OPT_N 8
-static void draw_opt(void) {
+static const char* const opt_items[] = { "Pasar solas las pantallas iniciales", "Marco lateral", "Imagen del juego", "Opciones avanzadas...", "Restaurar valores de fábrica", "Atrás" };
+#define OPT_N 6
+static const char* const adv_items[] = { "Sonido en un hilo propio", "Modelos 3D en el RSX (experimental)", "Depuración (atajos y registro)", "Atrás" };
+#define ADV_N 4
+static void draw_list(const char* title, const char* sub, const char* const* items, int n, int sel_i, const char* help[], int nhelp, int is_adv) {
     int i;
-    backdrop("Opciones", "Se guardan en config.ini");
-    for (i = 0; i < OPT_N; i++) {
-        int yy = 74 + i * 31, sel = M.sel[S_OPT] == i;
+    backdrop(title, sub);
+    for (i = 0; i < n; i++) {
+        int yy = 80 + i * 38, sel = sel_i == i;
+        const char* v = NULL;
         row(30, yy, 580, 34, sel);
-        ui_text(44, yy + 5, opt_items[i], sel ? C_GOLD : C_TEXT, 0);
-        if (i == 0) ui_text_r(596, yy + 5, onoff(M.cfg->autoplay), sel ? C_GOLD : C_DIM, 0);
-        if (i == 1) ui_text_r(596, yy + 5, onoff(M.cfg->gputl), sel ? C_GOLD : C_DIM, 0);
-        if (i == 2) ui_text_r(596, yy + 5, onoff(M.cfg->snd_thread), sel ? C_GOLD : C_DIM, 0);
-        if (i == 3) ui_text_r(596, yy + 5, onoff(M.cfg->debug), sel ? C_GOLD : C_DIM, 0);
-        if (i == 5) ui_text_r(596, yy + 5, M.cfg->stretch ? "Estirada a toda la pantalla" : "4:3 (original)", sel ? C_GOLD : C_DIM, 0);
-        if (i == 4) ui_text_r(596, yy + 5, M.cfg->frame == 0 ? "Apagado" : M.cfg->frame == 1 ? "Predeterminado" : "Personalizado (marco.png)", sel ? C_GOLD : C_DIM, 0);
+        ui_text(44, yy + 5, items[i], sel ? C_GOLD : C_TEXT, 0);
+        if (!is_adv) {
+            if (i == 0) v = onoff(M.cfg->autoplay);
+            if (i == 1) v = M.cfg->frame == 0 ? "Apagado" : M.cfg->frame == 1 ? "Predeterminado" : "Personalizado (marco.png)";
+            if (i == 2) v = M.cfg->stretch ? "Estirada a toda la pantalla" : "4:3 (original)";
+        } else {
+            if (i == 0) v = onoff(M.cfg->snd_thread);
+            if (i == 1) v = onoff(M.cfg->gputl);
+            if (i == 2) v = onoff(M.cfg->debug);
+        }
+        if (v) ui_text_r(596, yy + 5, v, sel ? C_GOLD : C_DIM, 0);
     }
-    ui_text(30, 330, "Marco: arte en las barras de los lados en pantallas 16:9; personalizado = marco.png en USRDIR.", C_DIM, 0);
-    ui_text(30, 350, "Depuración: captura con L3+R3 y otros atajos, y el registro detallado (cvs2_rsx.txt).", C_DIM, 0);
-    ui_text(30, 370, "Pasar solas las pantallas: el juego pulsa START hasta el Ratio Match.", C_DIM, 0);
-    ui_text(30, 390, "Modelos 3D en el RSX: la GPU calcula los luchadores y escenarios (experimental).", C_DIM, 0);
-    ui_text(30, 410, "Restaurar: perfiles activos, mandos y estas opciones; tus perfiles se quedan.", C_DIM, 0);
+    for (i = 0; i < nhelp; i++) ui_text(30, 322 + i * 24, help[i], C_DIM, 0);
     footer("X / ◄ ►: cambiar     O: volver");
+}
+static void draw_opt(void) {
+    static const char* h[] = { "Pasar solas: el juego pulsa START hasta el Ratio Match.", "Marco: arte en las barras de los lados; propio = marco.png.",
+        "Imagen: 4:3 original, o estirada para llenar la pantalla.", "Restaurar: perfiles activos, mandos y opciones; tus perfiles se quedan." };
+    draw_list("Opciones", "Los controles se editan en 1P y 2P; se guardan en config.ini", opt_items, OPT_N, M.sel[S_OPT], h, 4, 0);
+}
+static void draw_adv(void) {
+    static const char* h[] = { "Sonido en hilo propio: lo normal; apagado es para pruebas.", "Modelos 3D en el RSX: la GPU calcula los modelos (experimental).",
+        "Depuración: captura con L3+R3, atajos y registro detallado." };
+    draw_list("Opciones avanzadas", "Para pruebas; lo normal es dejarlas como están", adv_items, ADV_N, M.sel[S_ADV], h, 3, 1);
 }
 static void draw_cred(void) {
     backdrop("Créditos", NULL);
@@ -448,13 +461,23 @@ static void update_opt(unsigned nav) {
     if (!t) return;
     switch (*s) {
     case 0: M.cfg->autoplay ^= 1; break;
+    case 1: M.cfg->frame = (M.cfg->frame + ((nav & N_LEFT) ? 2 : 1)) % 3; break;
+    case 2: M.cfg->stretch ^= 1; break;
+    case 3: if (nav & N_OK) { M.sel[S_ADV] = 0; goto_scr(S_ADV); } break;
+    case 4: if (nav & N_OK) { cfg_defaults(M.cfg); load_player(0, 0); load_player(1, 0); cfg_save(M.cfg); } break;
+    case 5: if (nav & N_OK) { cfg_save(M.cfg); goto_scr(S_MAIN); } break;
+    }
+}
+static void update_adv(unsigned nav) {
+    int* s = &M.sel[S_ADV], t = (nav & (N_OK | N_LEFT | N_RIGHT)) != 0;
+    step_sel(s, ADV_N, nav);
+    if (nav & N_BACK) { cfg_save(M.cfg); goto_scr(S_OPT); return; }
+    if (!t) return;
+    switch (*s) {
+    case 0: M.cfg->snd_thread ^= 1; break;
     case 1: M.cfg->gputl ^= 1; break;
-    case 2: M.cfg->snd_thread ^= 1; break;
-    case 3: M.cfg->debug ^= 1; break;
-    case 4: M.cfg->frame = (M.cfg->frame + ((nav & N_LEFT) ? 2 : 1)) % 3; break;
-    case 5: M.cfg->stretch ^= 1; break;
-    case 6: if (nav & N_OK) { cfg_defaults(M.cfg); load_player(0, 0); load_player(1, 0); cfg_save(M.cfg); } break;
-    case 7: if (nav & N_OK) { cfg_save(M.cfg); goto_scr(S_MAIN); } break;
+    case 2: M.cfg->debug ^= 1; break;
+    case 3: if (nav & N_OK) { cfg_save(M.cfg); goto_scr(S_OPT); } break;
     }
 }
 static void update_key(unsigned nav) {
@@ -511,6 +534,7 @@ int menu_run(const MENU_HOST* h, const uint8_t* hdr, int len, const char* dir, C
         case S_EDIT: update_edit(nav); draw_edit(); break;
         case S_MAP: update_map(nav); draw_map(); break;
         case S_OPT: update_opt(nav); draw_opt(); break;
+        case S_ADV: update_adv(nav); draw_adv(); break;
         case S_CRED: if (nav & (N_BACK | N_OK)) goto_scr(S_MAIN); draw_cred(); break;
         case S_KEY: update_key(nav); draw_key(); break;
         }

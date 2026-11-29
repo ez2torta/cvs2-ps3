@@ -2,6 +2,7 @@
    cc -Ips3/wasm_port tests/menu_shot.c ps3/wasm_port/{menu,ui,cfg,input}.c ; ./a.out outdir covers_dir */
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "menu.h"
 #include "ui.h"
 static int frame;
@@ -42,11 +43,13 @@ static void h_present(const uint32_t* px) {
     }
 }
 static int h_quit(void) { return frame > 4 * (int)strlen(seq) + 40; }
+static void init_seq(void) { if (getenv("MENU_SEQ")) seq = getenv("MENU_SEQ"); }
 int main(int argc, char** argv) {
     static CFG cfg; IN_PROFILE prof[2];
     uint8_t hdr[256];
     char dir[300];
     int r;
+    init_seq();
     outdir = argc > 1 ? argv[1] : ".";
     snprintf(dir, sizeof dir, "%s/", argc > 2 ? argv[2] : outdir);
     memset(hdr, 0, sizeof hdr); memcpy(hdr, "NAOMI           CAPCOM.,LTD.                    CAPCOM VS SNK 2  JAPAN          ", 80);
