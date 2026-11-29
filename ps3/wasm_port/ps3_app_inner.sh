@@ -19,8 +19,10 @@ cat > cc.sh <<EOS
 exec $P/ppu/bin/ppu-gcc -std=gnu99 -O2 -mcpu=cell -mhard-float -mno-altivec -ffp-contract=off -fno-strict-aliasing -DWABT_BIG_ENDIAN=1 -DWASM_RT_USE_MMAP=0 -DWASM_RT_TRAP_HANDLER=cvs2_trap -DWASM_RT_NONCONFORMING_UNCHECKED_STACK_EXHAUSTION=1 -DWASM_RT_MEMCHECK_BOUNDS_CHECK=1 $MEMDEF -DWASM_RT_GROW_FAILED_HANDLER=cvs2_grow_failed -DCVS2_APP -DRDX_NATIVE16 -I/src/ps3/wasm_port -I. -include /src/ps3/wasm_bench/stub_ps3/sigjmp_shim.h -I/src/ps3/wasm_bench/stub_ps3 -I. -I$WABT/include -I$W2 -I$P/ppu/include -c "\$1" -o "\$(basename \$1).o"
 EOS
 chmod +x cc.sh
-ls cvs2_*.c | grep -v impl > list.txt; echo stubs.c >> list.txt; echo /src/ps3/wasm_port/harness.c >> list.txt; echo /src/ps3/wasm_port/rdx.c >> list.txt; echo /src/ps3/wasm_port/rd_rsx.c >> list.txt; echo $W2/wasm-rt-impl.c >> list.txt; echo wasm-rt-mem-impl.c >> list.txt
+ls cvs2_*.c | grep -v impl > list.txt; echo stubs.c >> list.txt; echo /src/ps3/wasm_port/harness.c >> list.txt; echo /src/ps3/wasm_port/rd_rsx.c >> list.txt; echo $W2/wasm-rt-impl.c >> list.txt; echo wasm-rt-mem-impl.c >> list.txt
 xargs -P8 -n1 ./cc.sh < list.txt
+# rdx.c alone with the vector unit on (step 3 of docs/PLAN-OPTIM-PPU.md); the wasm2c code stays -mno-altivec
+sed 's/-mno-altivec/-maltivec/' cc.sh > cc_vmx.sh; chmod +x cc_vmx.sh; ./cc_vmx.sh /src/ps3/wasm_port/rdx.c
 $P/ppu/bin/ppu-gcc *.o -L$P/ppu/lib -lrsx -lgcm_sys -lsysutil -lio -laudio -lsysmodule -lrt -lm -o ../cvs2_rsx_ps3.elf
 cd .. && ls -la cvs2_rsx_ps3.elf && $P/bin/sprxlinker cvs2_rsx_ps3.elf && rm -rf pkgg && mkdir -p pkgg/USRDIR
 $P/bin/make_self_npdrm cvs2_rsx_ps3.elf pkgg/USRDIR/EBOOT.BIN UP0001-CVS2NAT01_00-0000000000000000

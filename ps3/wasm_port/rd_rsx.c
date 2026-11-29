@@ -77,7 +77,8 @@ static void* tex_alloc(int a, size_t bytes, uint32_t* off) {
 static uint32_t arena_peak;
 static void tex_flush(int a) { { uint32_t n = 0; while (gcmGetFlipStatus() != 0 && n++ < 20000) usleep(200); } if (arena[a].pos > arena_peak) arena_peak = arena[a].pos; arena[a].pos = 0; flushes++; }
 static double now_ms(void) { return (double)__builtin_ppc_get_timebase() / 79800.0; }
-static const RDX_HOST rhost = { tex_alloc, tex_flush, now_ms };
+static uint32_t tex_room(int a) { return arena[a].size - arena[a].pos; }
+static const RDX_HOST rhost = { tex_alloc, tex_flush, now_ms, tex_room };
 
 int rdg_init(void* gcm_ctx, uint32_t w, uint32_t h, uint32_t pitch, const uint32_t* layout, void (*say)(const char*)) {
     int i;

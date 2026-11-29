@@ -136,9 +136,20 @@ Con `CVS2_FIXEDMEM=134217728` en el entorno de `patch_w2c.py`:
   espera del flip; 59,5-60 fps con unos 85 frames repetidos en 14 min (el pacer de 59,79).
 - Antes: juego 8,4-9,8 ms, 52-58 fps. Quedan tramos de 50-52 fps al principio (menus y primeros combates, juego 11-12 ms).
 
+## Paso 3 hecho (release 25-26): vértices con AltiVec
+
+- `rdx.c`: el rango de 1/w se saca comparando los bits como enteros; los vértices los construye `vmx_tri` (carga con byte-swap
+  directa a registros vectoriales, área, culling, profundidad y 1/w en la unidad vectorial, `stvewx` para escribir). Solo
+  `rdx.c` se compila con `-maltivec`. `novmx.txt` en USRDIR vuelve a la ruta escalar; `vmxcheck.txt` compara cada triangulo
+  contra la escalar (la release 25: 9,4 M de triangulos, 0 decisiones distintas, 0 colores distintos, error max 4,8e-6 en NDC).
+- Sprites en blanco: el arena de texturas (40 MB) se llenaba a mitad de frame y las texturas nuevas no se dibujaban
+  (`tex_full`). Ahora se vacia al empezar el frame si quedan menos de 12 MB (`RDX_HOST.room`). Release 26: `tex_full` 0,
+  `tex_fail` 0, 52 vaciados del arena en ~23.000 frames, pico 29 MB.
+- Resultado en consola (2 jugadores, release 26): 59,5 fps de media, 60 fps en combate; build 1,3-2,2 ms (antes 3,6-5,4).
+
 ## Pasos siguientes (no incluidos en esta tanda)
 
-3. `rdx_build` sin stalls *load-hit-store*: rango de z con enteros; `depth_of` y la proyección al vertex program; culling
+3. (hecho, arriba) `rdx_build` sin stalls *load-hit-store*: rango de z con enteros; `depth_of` y la proyección al vertex program; culling
    en el RSX. Objetivo: tri + pre de 3,2 ms a menos de 1 ms.
 4. Texturas con paleta (fmt5) como índice B8 + paleta de 256×1 resuelta en el fragment program (4 veces menos bytes
    escritos en VRAM, sin decodificar por píxel). Objetivo: tex de 1,7 ms a unos 0,4 ms.

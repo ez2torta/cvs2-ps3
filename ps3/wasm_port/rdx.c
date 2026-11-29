@@ -3,6 +3,13 @@
 #include <string.h>
 #include <math.h>
 #include "rdx.h"
+#if defined(__ALTIVEC__) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#include <altivec.h>
+#define RDX_VMX 1       /* the PPU's vector unit builds the vertices (docs/PLAN-OPTIM-PPU.md, step 3) */
+#endif
+int rdx_novmx;          /* 1: the scalar path (novmx.txt in the app) */
+int rdx_selfcheck;      /* 1: every triangle the vector path keeps is also made the scalar way and compared (vmxcheck.txt) */
+static uint32_t chk_n, chk_dec, chk_vtx; static float chk_err_ndc, chk_err_w, chk_err_uv;
 
 static RDX_HOST host;
 static double acc_pre, acc_sort, acc_tex, acc_tri, acc_all; static uint32_t acc_n; static double acc_pxn[8], acc_pxt[8];
@@ -198,6 +205,107 @@ static void put_corner(RDX_VERT* o, const V* v, uint32_t base, uint32_t offset, 
     o->ff = (RDX_FOG && fogged) ? fog_value(v->z) : 0.0f;
 }
 
+
+/* ---- one triangle: the corners' clip-space vertices, or why it is dropped (1: culled, 2: no usable 1/w) ---- */
+static int sc_tri(const uint8_t* m, uint32_t ta_v, int s_cull, int s_flat, int s_off, int s_use_alpha, int fogged, RDX_VERT* o, int* flatz) {
+    V v[3];
+    double area, mag;
+    int k;
+    read_vtx(m, ta_v, &v[0]); read_vtx(m, ta_v + 28, &v[1]); read_vtx(m, ta_v + 56, &v[2]);
+    /* dropped as rd_soft drops it: no area, or culled by its state */
+    area = ((double)v[1].x - v[0].x) * ((double)v[2].y - v[0].y) - ((double)v[1].y - v[0].y) * ((double)v[2].x - v[0].x);
+    mag = fabs(area);
+    if (s_cull != 0 ? !(mag >= 0.02) : !(mag > 0.0)) return 1;
+    if ((s_cull == 2 && area < 0.0) || (s_cull == 3 && area > 0.0)) return 1;
+    if (!(v[0].z > 1e-30f) || !(v[1].z > 1e-30f) || !(v[2].z > 1e-30f)) return 2;
+    *flatz = v[0].z == v[1].z && v[1].z == v[2].z;
+    {
+        uint32_t flat_base = v[2].base, flat_off = v[2].offset;
+        for (k = 0; k < 3; k++)
+            put_corner(&o[k], &v[k], s_flat ? flat_base : v[k].base, s_off ? (s_flat ? flat_off : v[k].offset) : 0, s_use_alpha, fogged);
+    }
+    return 0;
+}
+
+#ifdef RDX_VMX
+static __vector unsigned int vLO, vHI;
+static __vector float vINV;
+/* 16 bytes at p, any alignment, each word byte-swapped: the wasm memory's little-endian floats straight into a vector
+   register, with no trip through the integer registers and the store-to-load stall it costs */
+static inline __vector float vld_le(const uint8_t* p) {
+    const __vector unsigned char swapw = { 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12 };
+    __vector unsigned char a = vec_ld(0, p), b = vec_ld(15, p), sh = vec_lvsl(0, p);
+    return (__vector float)vec_perm(a, b, vec_perm(sh, sh, swapw));
+}
+static inline __vector float vrecip(__vector float z) {
+    const __vector float one = { 1.0f, 1.0f, 1.0f, 1.0f };
+    __vector float r = vec_re(z), e = vec_nmsub(z, r, one);
+    r = vec_madd(r, e, r);
+    e = vec_nmsub(z, r, one);
+    return vec_madd(r, e, r);
+}
+static inline void vcorner(const uint8_t* m, uint32_t a, __vector float Ak, __vector float Zk, RDX_VERT* o, uint32_t base, uint32_t offset, int use_alpha) {
+    const __vector float sc = { 2.0f / 640.0f, -2.0f / 480.0f, 0.0f, 0.0f }, ofs = { -1.0f, 1.0f, 0.0f, 0.0f };
+    const __vector float zero = { 0.0f, 0.0f, 0.0f, 0.0f }, one = { 1.0f, 1.0f, 1.0f, 1.0f }, neg1 = { -1.0f, -1.0f, -1.0f, -1.0f };
+    const __vector unsigned int m2 = { 0, 0, ~0u, 0 }, m3 = { 0, 0, 0, ~0u };
+    __vector float wc = vrecip(Zk), T, B, R, nz;
+    __vector unsigned int c = vec_min(vec_max((__vector unsigned int)Zk, vLO), vHI);
+    float* p = (float*)o;
+    uint32_t bc = use_alpha ? base : base | 0xFF000000u;
+    nz = vec_madd(vec_ctf(vec_sub(c, vLO), 0), vINV, neg1);
+    T = vec_madd(Ak, sc, ofs);                      /* (x, y) to [-1, 1]; z and u cleared */
+    T = vec_sel(vec_sel(T, nz, m2), one, m3);       /* (nx, ny, nz, 1) */
+    R = vec_madd(T, wc, zero);                      /* times 1/w: (x, y, z, w) */
+    B = vld_le(m + a + 16);                         /* (v, base, offset, next x) */
+    vec_ste(vec_splat(R, 0), 0, p); vec_ste(vec_splat(R, 1), 4, p); vec_ste(vec_splat(R, 2), 8, p); vec_ste(vec_splat(R, 3), 12, p);
+    vec_ste(vec_splat(Ak, 3), 16, p); vec_ste(vec_splat(B, 0), 20, p);
+    *(uint32_t*)((uint8_t*)o + 24) = bc << 8 | bc >> 24;            /* r, g, b, a as bytes */
+    *(uint32_t*)((uint8_t*)o + 28) = offset << 8;                   /* or, og, ob, 0 */
+    o->ff = 0.0f;
+}
+static int vmx_tri(const uint8_t* m, uint32_t va, int s_cull, int s_flat, int s_off, int s_use_alpha, RDX_VERT* o, int* flatz) {
+    const __vector float zero = { 0.0f, 0.0f, 0.0f, 0.0f }, t002 = { 0.02f, 0.02f, 0.02f, 0.02f }, tiny = { 1e-30f, 1e-30f, 1e-30f, 1e-30f };
+    const __vector unsigned char swapxy = { 4, 5, 6, 7, 0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15 };
+    __vector float A0 = vld_le(m + va), A1 = vld_le(m + va + 28), A2 = vld_le(m + va + 56);     /* x y z u */
+    __vector float D1 = vec_sub(A1, A0), D2 = vec_sub(A2, A0);
+    __vector float P = vec_madd(D1, vec_perm(D2, D2, swapxy), zero);                             /* d1x*d2y, d1y*d2x */
+    __vector float area = vec_splat(vec_sub(P, vec_sld(P, P, 4)), 0), mag = vec_abs(area);
+    __vector float Z0, Z1, Z2;
+    uint32_t b0, b1, b2, o0, o1, o2;
+    if (s_cull != 0 ? !vec_all_ge(mag, t002) : !vec_all_gt(mag, zero)) return 1;
+    if ((s_cull == 2 && vec_all_lt(area, zero)) || (s_cull == 3 && vec_all_gt(area, zero))) return 1;
+    Z0 = vec_splat(A0, 2); Z1 = vec_splat(A1, 2); Z2 = vec_splat(A2, 2);
+    if (!(vec_all_gt(Z0, tiny) && vec_all_gt(Z1, tiny) && vec_all_gt(Z2, tiny))) return 2;
+    *flatz = vec_all_eq(Z0, Z1) && vec_all_eq(Z1, Z2);
+    b0 = rd32(m, va + 20); b1 = rd32(m, va + 48); b2 = rd32(m, va + 76);
+    o0 = rd32(m, va + 24); o1 = rd32(m, va + 52); o2 = rd32(m, va + 80);
+    if (s_flat) { b0 = b1 = b2; o0 = o1 = o2; }
+    if (!s_off) o0 = o1 = o2 = 0;
+    vcorner(m, va, A0, Z0, &o[0], b0, o0, s_use_alpha);
+    vcorner(m, va + 28, A1, Z1, &o[1], b1, o1, s_use_alpha);
+    vcorner(m, va + 56, A2, Z2, &o[2], b2, o2, s_use_alpha);
+    return 0;
+}
+static void vmx_compare(const uint8_t* m, uint32_t va, int s_cull, int s_flat, int s_off, int s_use_alpha, int rc, const RDX_VERT* o) {
+    RDX_VERT r[3];
+    int fz, rr, k;
+    chk_n++;
+    rr = sc_tri(m, va, s_cull, s_flat, s_off, s_use_alpha, 0, r, &fz);
+    if (rr != rc) { chk_dec++; return; }
+    if (rc) return;
+    for (k = 0; k < 3; k++) {
+        float w = fabsf(r[k].w), e;
+        const float *a = &o[k].x, *b = &r[k].x;
+        if (!(w > 0.0f)) continue;
+        e = fmaxf(fmaxf(fabsf(a[0] - b[0]), fabsf(a[1] - b[1])), fabsf(a[2] - b[2])) / w;
+        if (e > chk_err_ndc) chk_err_ndc = e;
+        e = fabsf(a[3] - b[3]) / w; if (e > chk_err_w) chk_err_w = e;
+        e = fmaxf(fabsf(a[4] - b[4]), fabsf(a[5] - b[5])); if (e > chk_err_uv) chk_err_uv = e;
+        if (memcmp(&o[k].r, &r[k].r, 8) != 0) chk_vtx++;
+    }
+}
+#endif
+
 typedef struct { float key; uint32_t idx; } SK;
 static int cmp_sk(const void* a, const void* b) {
     const SK *x = a, *y = b;
@@ -214,12 +322,15 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
     uint32_t list, i;
     int k;
     RDX_STATS* st = &f->st;
-    float zl = 3.0e38f, zh = 0.0f;
+    float zl = 1.0f, zh = 2.0f;
     uint32_t last_state[3] = { ~0u, ~0u, ~0u };
     double t0 = nowms(), t1, t2, tsort = 0;
     if (!five[31]) for (k = 0; k < 32; k++) five[k] = (uint8_t)(k * 255 / 31);
     /* textures stay in the arena from frame to frame; it is emptied only when it filled up (the host waits for the GPU) */
     (void)arena;
+    /* a texture that finds the arena full is not drawn that frame (a blank sprite), and the arena can't be emptied in the
+       middle of a frame, the GPU not having drawn it yet: so it is emptied here, with room to spare, before it fills */
+    if (host.room && host.room(0) < (12u << 20)) need_reset = 1;
     if (need_reset) { need_reset = 0; arena_gen[0]++; host.flush(0); }
     f->nverts = 0; f->nbatches = 0; ntexlist = 0;
     st->frames++;
@@ -236,29 +347,44 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
         fog_on = mx != 0.0f && !rdx_nofog;
         st->fog_tmax = mx; st->fog_color = rd32(m, lay[L_FOG] + 512); st->fog_density = rdf(m, lay[L_FOG] + 516);
     }
-    /* the frame's 1/w range, from every corner with a usable one */
-    for (list = 0; list < 3; list++) {
-        uint32_t n = rd32(m, frame + lay[L_F_NTRIS] + list * 4), tp = rd32(m, frame + lay[L_F_TRIS] + list * 4);
-        st->tris_in[list] = n;
-        for (i = 0; i < n; i++) {
-            uint32_t t = tp + i * lay[L_TRI_SIZE] + lay[L_TRI_V];
-            for (k = 0; k < 3; k++) {
-                float z = rdf(m, t + (uint32_t)k * 28 + 8);
-                if (z > 1e-30f && z < 1e30f) { if (z < zl) zl = z; if (z > zh) zh = z; }
+    /* the frame's 1/w range, from every corner with a usable one. A positive float's bits keep its order, so it is all
+       integer compares: no float register, no trip through memory */
+    {
+        uint32_t zlb = 0x7F800000u, zhb = 0, minb, maxb;
+        float one_e30 = 1e30f, tiny = 1e-30f;
+        memcpy(&maxb, &one_e30, 4); memcpy(&minb, &tiny, 4);
+        for (list = 0; list < 3; list++) {
+            uint32_t n = rd32(m, frame + lay[L_F_NTRIS] + list * 4), tp = rd32(m, frame + lay[L_F_TRIS] + list * 4);
+            st->tris_in[list] = n;
+            for (i = 0; i < n; i++) {
+                uint32_t t = tp + i * lay[L_TRI_SIZE] + lay[L_TRI_V];
+                for (k = 0; k < 3; k++) {
+                    uint32_t b = rd32(m, t + (uint32_t)k * 28 + 8);
+                    if (b > minb && b < maxb) { if (b < zlb) zlb = b; if (b > zhb) zhb = b; }
+                }
             }
         }
-    }
-    {
-        uint32_t bg = frame + lay[L_F_BG];
-        for (k = 0; k < 3; k++) {
-            float z = rdf(m, bg + (uint32_t)k * 28 + 8);
-            if (z > 1e-30f && z < 1e30f) { if (z < zl) zl = z; if (z > zh) zh = z; }
+        {
+            uint32_t bg = frame + lay[L_F_BG];
+            for (k = 0; k < 3; k++) {
+                uint32_t b = rd32(m, bg + (uint32_t)k * 28 + 8);
+                if (b > minb && b < maxb) { if (b < zlb) zlb = b; if (b > zhb) zhb = b; }
+            }
         }
+        if (zhb == 0) { zl = 1.0f; zh = 2.0f; } else { memcpy(&zl, &zlb, 4); memcpy(&zh, &zhb, 4); }
     }
-    if (zh <= 0.0f) { zl = 1.0f; zh = 2.0f; }
     /* a margin: the lowest and highest values keep a level to themselves */
     zlo_ = zl * 0.5f; zhi_ = zh * 2.0f;
     st->zlo = zl; st->zhi = zh;
+#ifdef RDX_VMX
+    {
+        uint32_t lob = zbits(zlo_), hib = zbits(zhi_);
+        float inv = hib > lob ? 2.0f / (float)(hib - lob) : 0.0f;
+        uint32_t lv[4] __attribute__((aligned(16))) = { lob, lob, lob, lob }, hv[4] __attribute__((aligned(16))) = { hib, hib, hib, hib };
+        float iv[4] __attribute__((aligned(16))) = { inv, inv, inv, inv };
+        vLO = vec_ld(0, lv); vHI = vec_ld(0, hv); vINV = vec_ld(0, iv);
+    }
+#endif
 
     t1 = nowms();
     /* background: three corners; flat when they agree */
@@ -316,8 +442,8 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
             uint32_t ta = tp + (list == 2 ? sorted[i].idx : i) * lay[L_TRI_SIZE];
             uint32_t state = rd16(m, ta);
             uint32_t sa;
-            V v[3];
-            double area, mag;
+            RDX_VERT* o;
+            int rc, flatz = 0;
             uint8_t s_list, s_depth, s_zwrite, s_src, s_dst, s_shading, s_use_alpha, s_tex_alpha, s_bil, s_off, s_flat, s_fog,
                 s_uv, s_cull, s_origin;
             if (state >= nstates) { st->dropped_pool++; continue; }
@@ -325,17 +451,21 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
             s_list = m[sa]; s_depth = m[sa + 1]; s_zwrite = m[sa + 2]; s_src = m[sa + 3]; s_dst = m[sa + 4];
             s_shading = m[sa + 5]; s_use_alpha = m[sa + 6]; s_tex_alpha = m[sa + 7]; s_bil = m[sa + 8]; s_off = m[sa + 9];
             s_flat = m[sa + 10]; s_fog = m[sa + 11]; s_uv = m[sa + 12]; s_cull = m[sa + 14]; s_origin = m[sa + 15];
-            read_vtx(m, ta + lay[L_TRI_V], &v[0]); read_vtx(m, ta + lay[L_TRI_V] + 28, &v[1]); read_vtx(m, ta + lay[L_TRI_V] + 56, &v[2]);
-            /* dropped as rd_soft drops it: no area, or culled by its state */
-            area = ((double)v[1].x - v[0].x) * ((double)v[2].y - v[0].y) - ((double)v[1].y - v[0].y) * ((double)v[2].x - v[0].x);
-            mag = fabs(area);
-            if (s_cull != 0 ? !(mag >= 0.02) : !(mag > 0.0)) { st->dropped_cull++; continue; }
-            if ((s_cull == 2 && area < 0.0) || (s_cull == 3 && area > 0.0)) { st->dropped_cull++; continue; }
-            if (!(v[0].z > 1e-30f) || !(v[1].z > 1e-30f) || !(v[2].z > 1e-30f)) { st->dropped_z++; continue; }
+            grow_v(f, 3);
+            o = &f->verts[f->nverts];
+#ifdef RDX_VMX
+            if (!rdx_novmx) {
+                rc = vmx_tri(m, ta + lay[L_TRI_V], s_cull, s_flat, s_off, s_use_alpha, o, &flatz);
+                if (rdx_selfcheck) vmx_compare(m, ta + lay[L_TRI_V], s_cull, s_flat, s_off, s_use_alpha, rc, o);
+            } else
+#endif
+            rc = sc_tri(m, ta + lay[L_TRI_V], s_cull, s_flat, s_off, s_use_alpha, s_fog == 0 && fog_on, o, &flatz);
+            if (rc == 1) { st->dropped_cull++; continue; }
+            if (rc == 2) { st->dropped_z++; continue; }
             if (s_fog != 2) { if (cur_state != state) st->states_fog++; st->tris_fog++; }
             if (s_off) st->tris_offset++;
             if (s_flat) st->tris_flat++;
-            if (v[0].z == v[1].z && v[1].z == v[2].z) st->flat_layers++;
+            if (flatz) st->flat_layers++;
             if (cur == NULL || cur_state != state || last_state[list] != state) {
                 uint32_t ta2 = rd32(m, sa + lay[L_S_TEX]);
                 RDX_BATCH* b;
@@ -362,14 +492,6 @@ void rdx_build(const uint8_t* m, RDX_FRAME* f, int arena) {
                 }
                 cur = b; cur_state = state; last_state[list] = state;
             }
-            grow_v(f, 3);
-            {
-                uint32_t flat_base = v[2].base, flat_off = v[2].offset;
-                for (k = 0; k < 3; k++) {
-                    put_corner(&f->verts[f->nverts + (uint32_t)k], &v[k], s_flat ? flat_base : v[k].base,
-                               s_off ? (s_flat ? flat_off : v[k].offset) : 0, s_use_alpha, s_fog == 0 && fog_on);
-                }
-            }
             f->nverts += 3;
             cur->count += 3;
             st->tris_out++;
@@ -390,6 +512,11 @@ const char* rdx_summary(const RDX_FRAME* f, char* buf, int n) {
              s->fmt_count[0], s->fmt_count[1], s->fmt_count[2], s->fmt_count[3], s->fmt_count[4], s->fmt_count[5], s->fmt_count[6]);
     {
         size_t l = strlen(buf);
+        if (chk_n && l + 8 < (size_t)n) {
+            snprintf(buf + l, n - l, " | vmx check: %u tris, %u decisions differ, %u colour mismatches, max err ndc %.2e w %.2e uv %.2e", chk_n, chk_dec, chk_vtx,
+                     (double)chk_err_ndc, (double)chk_err_w, (double)chk_err_uv);
+            l = strlen(buf);
+        }
         if (acc_n && l + 8 < (size_t)n) {
             snprintf(buf + l, n - l, " | build ms: total %.2f = pre %.2f + sort %.2f + tex %.2f (decode) + tri %.2f (sin tex)", acc_all / acc_n, acc_pre / acc_n,
                      acc_sort / acc_n, acc_tex / acc_n, (acc_tri - acc_tex) / acc_n);

@@ -299,6 +299,8 @@ int main(void) {
        instantiated, 4 cvs2_init, 5 render ready; no file: everything */
     { FILE* t = fopen(USR "stage.txt", "rb"); if (t) { int c = fgetc(t); fclose(t); if (c >= '1' && c <= '9') stage = c - '0'; sayf("stage.txt: etapa %d", stage); } }
 #define STAGE_STOP(n) do { if (stage == (n)) { sayf("etapa %d ok: fin", (n)); return 0; } } while (0)
+    { FILE* t = fopen(USR "novmx.txt", "rb"); if (t) { fclose(t); rdx_novmx = 1; say("vertices por la ruta escalar (novmx.txt)"); } }
+    { FILE* t = fopen(USR "vmxcheck.txt", "rb"); if (t) { fclose(t); rdx_selfcheck = 1; say("comprobacion vmx contra escalar (vmxcheck.txt)"); } }
     { FILE* t = fopen(USR "noauto.txt", "rb"); if (t) { fclose(t); autoplay = 0; say("autoplay desactivado (noauto.txt)"); } }
     {
         void* p = malloc(120u << 20);

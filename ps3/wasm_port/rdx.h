@@ -63,11 +63,12 @@ typedef struct {
     void* (*alloc)(int arena, size_t bytes, uint32_t* off);
     void (*flush)(int arena);
     double (*ms)(void);         /* a clock in milliseconds, or NULL: the build's timing */
+    uint32_t (*room)(int arena);    /* bytes left in the arena, or NULL: the arena is emptied before a frame that might not fit */
 } RDX_HOST;
 
 int rdx_init(const RDX_HOST* host, const uint32_t* layout);
 /* mem: the wasm module's linear memory (little-endian) */
 void rdx_build(const uint8_t* mem, RDX_FRAME* out, int arena);
 const char* rdx_summary(const RDX_FRAME* f, char* buf, int n);
-extern int rdx_nofog;
+extern int rdx_nofog, rdx_novmx, rdx_selfcheck;
 #endif
