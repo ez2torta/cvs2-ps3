@@ -6,7 +6,7 @@ static int bad;
 #define CHECK(c) do { if (!(c)) { printf("FALLA %d: %s\n", __LINE__, #c); bad++; } } while (0)
 int main(void) {
     IN_STATE st[2]; IN_OUT o; PAD_RAW r;
-    const IN_PROFILE *a = in_factory(0), *s = in_factory(1);
+    const IN_PROFILE *s = in_factory(0), *a = in_factory(1);
     int i;
     /* dead zone: rest, just inside, just outside */
     CHECK(in_stick(128, 128, 40, 1) == 0);
@@ -41,11 +41,12 @@ int main(void) {
     in_step(&st[1], a, &r, &o); CHECK(o.jvs == 0);
     r.lx = 128; r.ly = 0; in_step(&st[0], s, &r, &o); CHECK(o.jvs == IN_UP);
     r.lx = 128 + 45; r.ly = 128; in_step(&st[0], s, &r, &o); CHECK(o.jvs == 0);
-    r.rx = 255; in_step(&st[0], s, &r, &o); CHECK(o.jvs == 0);   /* the right stick isn't bound in this profile */
+    r.rx = 255; in_step(&st[0], s, &r, &o); CHECK(o.jvs == 0);   /* the right stick is off by default */
+    { IN_PROFILE q = *s; q.stick_on[1] = 1; in_step(&st[0], &q, &r, &o); CHECK(o.jvs == IN_RIGHT); q.stick_on[0] = 0; r.rx = 128; r.lx = 255; in_step(&st[0], &q, &r, &o); CHECK(o.jvs == 0); r.lx = 128 + 45; }
     /* stick and d-pad against each other cancel */
     r.rx = 128; r.lx = 255; r.buttons = 1u << PI_LEFT; in_step(&st[0], s, &r, &o); CHECK(o.jvs == 0);
     /* the two players are independent: other state, other profile */
-    { IN_PROFILE p2 = *a; p2.bind[PI_L1].jvs = IN_B2 | IN_B3; p2.bind[PI_LS_LEFT].jvs = IN_LEFT; p2.deadzone[0] = 10;
+    { IN_PROFILE p2 = *a; p2.bind[PI_L1].jvs = IN_B2 | IN_B3; p2.bind[PI_LS_LEFT].jvs = IN_LEFT; p2.deadzone[0] = 10; p2.stick_on[0] = 1;
       r.buttons = 1u << PI_L1; r.lx = 128 - 20; in_step(&st[0], a, &r, &o); CHECK(o.jvs == 0);
       in_step(&st[1], &p2, &r, &o); CHECK(o.jvs == (IN_B2 | IN_B3 | IN_LEFT)); }
     /* a pad that isn't there gives nothing */

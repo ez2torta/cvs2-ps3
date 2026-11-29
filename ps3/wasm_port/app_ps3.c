@@ -23,6 +23,8 @@
 #include <rsx/rsx.h>
 #include "rd_rsx.h"
 #include "input.h"
+#include "menu.h"
+#include "ui.h"
 
 #define USR "/dev_hdd0/game/CVS2NAT01/USRDIR/"
 #define TB_HZ 79800000.0
@@ -99,49 +101,62 @@ static void wait_flip(void) {
     gcmResetFlipStatus();
 }
 
-/* pad -> the board's bits (JVS) through each player's profile (input.c; docs/PLAN-LAUNCHER-MENU.md): by default the arcade layout
-   (square B1, triangle B2, R1 B3, cross B4, circle B5, R2 B6, start START, select coin; L1 and L2 free); p1profile.txt and
-   p2profile.txt in USRDIR hold the number of a factory profile for that player (0 arcade, 1 arcade with the left stick as the d-pad,
-   2 the same with L1 and L2 as B3 and B6) until the menu chooses them */
+/* pad -> the board's bits (JVS) through each player's profile (input.c, set in the start menu: menu.c). Player n reads the
+   physical pad cfg.pad[n]. */
 static padInfo pinfo;
 static int pad_coin, pad_shot, pad_dbg, pad_sweep;
-static const IN_PROFILE* prof[2];
+static IN_PROFILE prof[2];
 static IN_STATE in_st[2];
-static uint32_t pad_bits(int port) {
+static CFG cfg;
+static int pad_raw(int port, PAD_RAW* r) {
     padData d;
+    memset(r, 0, sizeof *r);
+    r->lx = r->ly = r->rx = r->ry = 128;
+    if (port < 0 || port > 6 || ioPadGetInfo(&pinfo) != 0 || !pinfo.status[port] || ioPadGetData((u32)port, &d) != 0 || d.len == 0) return 0;
+    r->connected = 1;
+    r->lx = (uint8_t)d.ANA_L_H; r->ly = (uint8_t)d.ANA_L_V; r->rx = (uint8_t)d.ANA_R_H; r->ry = (uint8_t)d.ANA_R_V;
+    r->buttons = (d.BTN_UP ? 1u << PI_UP : 0) | (d.BTN_DOWN ? 1u << PI_DOWN : 0) | (d.BTN_LEFT ? 1u << PI_LEFT : 0) | (d.BTN_RIGHT ? 1u << PI_RIGHT : 0)
+        | (d.BTN_CROSS ? 1u << PI_CROSS : 0) | (d.BTN_CIRCLE ? 1u << PI_CIRCLE : 0) | (d.BTN_SQUARE ? 1u << PI_SQUARE : 0) | (d.BTN_TRIANGLE ? 1u << PI_TRIANGLE : 0)
+        | (d.BTN_L1 ? 1u << PI_L1 : 0) | (d.BTN_L2 ? 1u << PI_L2 : 0) | (d.BTN_L3 ? 1u << PI_L3 : 0)
+        | (d.BTN_R1 ? 1u << PI_R1 : 0) | (d.BTN_R2 ? 1u << PI_R2 : 0) | (d.BTN_R3 ? 1u << PI_R3 : 0)
+        | (d.BTN_START ? 1u << PI_START : 0) | (d.BTN_SELECT ? 1u << PI_SELECT : 0);
+    return 1;
+}
+static uint32_t pad_bits(int player) {
     PAD_RAW r;
     IN_OUT o;
-    memset(&r, 0, sizeof r);
-    if (!prof[port]) prof[port] = in_factory(0);
-    if (ioPadGetInfo(&pinfo) == 0 && pinfo.status[port] && ioPadGetData((u32)port, &d) == 0 && d.len != 0) {
-        r.connected = 1;
-        r.lx = (uint8_t)d.ANA_L_H; r.ly = (uint8_t)d.ANA_L_V; r.rx = (uint8_t)d.ANA_R_H; r.ry = (uint8_t)d.ANA_R_V;
-        r.buttons = (d.BTN_UP ? 1u << PI_UP : 0) | (d.BTN_DOWN ? 1u << PI_DOWN : 0) | (d.BTN_LEFT ? 1u << PI_LEFT : 0) | (d.BTN_RIGHT ? 1u << PI_RIGHT : 0)
-            | (d.BTN_CROSS ? 1u << PI_CROSS : 0) | (d.BTN_CIRCLE ? 1u << PI_CIRCLE : 0) | (d.BTN_SQUARE ? 1u << PI_SQUARE : 0) | (d.BTN_TRIANGLE ? 1u << PI_TRIANGLE : 0)
-            | (d.BTN_L1 ? 1u << PI_L1 : 0) | (d.BTN_L2 ? 1u << PI_L2 : 0) | (d.BTN_L3 ? 1u << PI_L3 : 0)
-            | (d.BTN_R1 ? 1u << PI_R1 : 0) | (d.BTN_R2 ? 1u << PI_R2 : 0) | (d.BTN_R3 ? 1u << PI_R3 : 0)
-            | (d.BTN_START ? 1u << PI_START : 0) | (d.BTN_SELECT ? 1u << PI_SELECT : 0);
-    }
-    in_step(&in_st[port], prof[port], &r, &o);
+    pad_raw(cfg.pad[player], &r);
+    in_step(&in_st[player], &prof[player], &r, &o);
     if (o.events[HK_COIN]) pad_coin = 1;
     if (o.events[HK_SHOT]) pad_shot = 1;
     if (o.events[HK_DEBUG]) pad_dbg = 1;
     if (o.events[HK_SWEEP]) pad_sweep = 1;
     return o.jvs;
 }
-static void pad_profiles_load(void) {
-    int pl;
-    for (pl = 0; pl < 2; pl++) {
-        char path[160], buf[16];
-        FILE* fp;
-        int n = 0;
-        snprintf(path, sizeof path, USR "p%dprofile.txt", pl + 1);
-        fp = fopen(path, "r");
-        if (fp) { if (fgets(buf, sizeof buf, fp)) n = atoi(buf); fclose(fp); }
-        if (n < 0 || n >= in_factory_count()) n = 0;
-        prof[pl] = in_factory(n);
-        sayf("controles %dP: perfil %d (%s)", pl + 1, n, prof[pl]->name);
+
+/* the start menu's screen: its 640x480 picture centred on the display, 4:3 */
+static int menu_cur, menu_first = 1;
+static int menu_quit(void) { sysUtilCheckCallback(); return quit_req; }
+static void menu_present(const uint32_t* px) {
+    uint32_t w = dh * 4 / 3, x0 = (dw - w) / 2, x, y;
+    static uint32_t xmap[2048];
+    uint32_t* dst;
+    sysUtilCheckCallback();
+    if (!menu_first) wait_flip();
+    menu_first = 0;
+    dst = fbuf[menu_cur];
+    if (w > 2048) w = 2048;
+    for (x = 0; x < w; x++) xmap[x] = x * UI_W / w;
+    for (y = 0; y < dh; y++) {
+        const uint32_t* src = px + (y * UI_H / dh) * UI_W;
+        uint32_t* d = dst + (size_t)y * (dpitch / 4) + x0;
+        for (x = 0; x < w; x++) d[x] = src[xmap[x]];
     }
+    gcmSetFlip(gctx, menu_cur);
+    rsxFlushBuffer(gctx);
+    gcmSetWaitFlip(gctx);
+    menu_cur ^= 1;
+    usleep(15000);
 }
 
 
@@ -310,6 +325,7 @@ static void hb_run(void* arg) {
 static int shots_done;
 static uint32_t auto_cool, auto_last, slow_run;
 static int shot_lite;
+static const char* cover_name;     /* a capture for the start menu: the game's Japan warning and its Ratio Match, taken once from the user's own copy */
 static uint32_t tfail_acc, tfail_logged;
 static void save_ppm(const char* name, const uint8_t* mem_or_null, const uint32_t* px, uint32_t w, uint32_t h, uint32_t pitch_words, int le_raw) {
     char path[160], hd[32];
@@ -360,7 +376,6 @@ int main(void) {
 #define STAGE_STOP(n) do { if (stage == (n)) { sayf("etapa %d ok: fin", (n)); return 0; } } while (0)
     { FILE* t = fopen(USR "novmx.txt", "rb"); if (t) { fclose(t); rdx_novmx = 1; say("vertices por la ruta escalar (novmx.txt)"); } }
     { FILE* t = fopen(USR "vmxcheck.txt", "rb"); if (t) { fclose(t); rdx_selfcheck = 1; say("comprobacion vmx contra escalar (vmxcheck.txt)"); } }
-    { FILE* t = fopen(USR "noauto.txt", "rb"); if (t) { fclose(t); autoplay = 0; say("autoplay desactivado (noauto.txt)"); } }
     {
         void* p = malloc(120u << 20);
         sayf("sonda de memoria: malloc(120 MB) = %s", p ? "ok" : "FALLA");
@@ -382,7 +397,27 @@ int main(void) {
     sysUtilRegisterCallback(0, sysutil_cb, NULL);
     if (video_init() != 0) return 3;
     ioPadInit(7);
-    pad_profiles_load();
+    cfg_set_dir(USR);
+    cfg_load(&cfg);
+    {
+        /* the start menu, before anything of the game loads. nomenu.txt skips it (for testing over FTP) */
+        FILE* t = fopen(USR "nomenu.txt", "rb");
+        int skip = t != NULL, k2;
+        if (t) fclose(t);
+        for (k2 = 0; k2 < 2; k2++) { int i = prof_find(cfg.profile[k2]); prof_get(i < 0 ? 0 : i, &prof[k2]); }
+        if (skip) say("menu de arranque omitido (nomenu.txt)");
+        else {
+            uint8_t hdr[256];
+            MENU_HOST mh = { pad_raw, menu_present, menu_quit };
+            long pos = ftell(rom);
+            memset(hdr, 0, sizeof hdr);
+            fseek(rom, 0, SEEK_SET); fread(hdr, 1, sizeof hdr, rom); fseek(rom, pos, SEEK_SET);
+            say("menu de arranque");
+            if (!menu_run(&mh, hdr, sizeof hdr, USR, &cfg, prof)) { say("menu: salida sin jugar"); return 0; }
+        }
+        sayf("controles: 1P %s (mando %d), 2P %s (mando %d); autoplay %d, modelos RSX %d, sonido en hilo %d", prof[0].name, cfg.pad[0] + 1, prof[1].name, cfg.pad[1] + 1, cfg.autoplay, cfg.gputl, cfg.snd_thread);
+        autoplay = cfg.autoplay;
+    }
     {
         int rc = audio_open();
         if (rc == 0 && sysThreadCreate(&a_thread, audio_thread, NULL, 800, 0x10000, THREAD_JOINABLE, "audio") == 0) { a_ok = 1; say("audio: cellAudio 48 kHz abierto"); }
@@ -415,7 +450,7 @@ int main(void) {
     STAGE_STOP(5);
     say("bucle");
     {
-        int cur = 0;
+        int cur = menu_cur;
         uint64_t t_loop = now_tb(), t_all = now_tb();
         /* the arcade board's speed: 59.79 game frames a second (rate.txt in USRDIR: another number from 50 to 70, or 0 for one
            game frame per refresh). The game's sound and timer follow it (cvs2_set_rate); the display is slightly faster, so
@@ -424,8 +459,8 @@ int main(void) {
         uint64_t t_pace = now_tb();
         unsigned repeats = 0;
         { FILE* t = fopen(USR "rate.txt", "rb"); if (t) { double v; if (fscanf(t, "%lf", &v) == 1 && (v == 0 || (v >= 50 && v <= 70))) rate = v; fclose(t); } }
-        { FILE* t = fopen(USR "novsnd.txt", "rb"); if (t) { fclose(t); say("sonido en el hilo del juego (novsnd.txt)"); } else { snd_start(); say(sn_on ? "sonido en un hilo propio" : "sonido: no se pudo crear el hilo"); } }
-        { FILE* t = fopen(USR "gputl.txt", "rb"); if (t) { fclose(t); w2c_cvs2_cvs2_set_gpu_tl(&inst, 1); say("modelos 3D en el RSX (gputl.txt)"); } }
+        { FILE* t = fopen(USR "novsnd.txt", "rb"); if (t || !cfg.snd_thread) { if (t) fclose(t); say("sonido en el hilo del juego"); } else { snd_start(); say(sn_on ? "sonido en un hilo propio" : "sonido: no se pudo crear el hilo"); } }
+        { FILE* t = fopen(USR "gputl.txt", "rb"); if (t) fclose(t); if (t || cfg.gputl) { w2c_cvs2_cvs2_set_gpu_tl(&inst, 1); say("modelos 3D en el RSX"); } }
         { FILE* t = fopen(USR "cullflip.txt", "rb"); if (t) { fclose(t); rdg_set_cull_flip(1); say("culling de los modelos invertido (cullflip.txt)"); } }
         if (rate > 0) w2c_cvs2_cvs2_set_rate(&inst, (int)(rate * 1000.0 + 0.5));
         sayf("ritmo del juego: %.2f frames/s%s", rate, rate > 0 ? "" : " (uno por refresco)");
@@ -453,6 +488,14 @@ int main(void) {
             if (pad_coin) { coin = 1; pad_coin = 0; }
             for (k = 0; k < sizeof shot_frames / sizeof shot_frames[0]; k++) if (shot_frames[k] == f) shot = 1;
             if (pad_shot) { shot = 1; pad_shot = 0; shot_lite = 0; }
+            if (autoplay && !cover_name && (f == 300 || f == 2250)) {
+                const char* nm = f == 300 ? "cover_warning.ppm" : "cover_ratio.ppm";
+                char cp[160];
+                FILE* t;
+                snprintf(cp, sizeof cp, USR "%s", nm);
+                t = fopen(cp, "rb");
+                if (t) fclose(t); else { cover_name = nm; shot = 1; shot_lite = 1; sayf("portada del menu: %s", nm); }
+            }
             {
                 /* remote trigger: an empty shot.txt in USRDIR makes 4 captures, 10 frames apart */
                 static int burst;
@@ -505,7 +548,7 @@ int main(void) {
                 u32 fb = w2c_cvs2_cvs2_fb(&inst);
                 char nm[48];
                 snprintf(nm, sizeof nm, "shot_%05u_d%u_soft.ppm", f, (unsigned)rdg_dbg);
-                save_ppm(nm, MEM, (const uint32_t*)(MEM + fb), 640, 480, 640, 1);
+                if (!cover_name) save_ppm(nm, MEM, (const uint32_t*)(MEM + fb), 640, 480, 640, 1);
                 pending_shot = (int)f; pend_dbg = rdg_dbg;
             }
             w2c_cvs2_cvs2_rd_begin(&inst);
@@ -519,7 +562,8 @@ int main(void) {
                 /* the previous flip is done and this frame's commands are queued: wait for the GPU to be idle */
                 uint32_t n = 0;
                 while (gcmGetFlipStatus() != 0 && n++ < 20000) usleep(200);
-                {
+                if (cover_name) { save_ppm(cover_name, NULL, rdg_rt(), 640, 480, 640, 0); cover_name = NULL; }
+                else {
                     char nm[48];
                     snprintf(nm, sizeof nm, "shot_%05d_d%u_rt.ppm", pending_shot, (unsigned)pend_dbg);
                     save_ppm(nm, NULL, rdg_rt(), 640, 480, 640, 0);

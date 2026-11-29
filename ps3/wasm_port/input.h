@@ -51,6 +51,7 @@ typedef struct {
     IN_BIND bind[PI_COUNT];
     IN_CHORD chord[IN_MAX_CHORDS];
     uint8_t nchord;
+    uint8_t stick_on[2];    /* left and right stick: read at all (by default only the left one) */
     uint8_t deadzone[2];    /* left and right stick: percent of the travel (0 to 90) */
     uint8_t eight_way[2];   /* 1: diagonals too; 0: the stronger axis only */
 } IN_PROFILE;

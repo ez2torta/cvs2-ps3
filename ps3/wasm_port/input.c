@@ -39,7 +39,8 @@ void in_step(IN_STATE* st, const IN_PROFILE* p, const PAD_RAW* raw, IN_OUT* out)
     int i;
     memset(out, 0, sizeof *out);
     if (raw && raw->connected) {
-        unsigned l = in_stick(raw->lx, raw->ly, p->deadzone[0], p->eight_way[0]), r = in_stick(raw->rx, raw->ry, p->deadzone[1], p->eight_way[1]);
+        unsigned l = p->stick_on[0] ? in_stick(raw->lx, raw->ly, p->deadzone[0], p->eight_way[0]) : 0;
+        unsigned r = p->stick_on[1] ? in_stick(raw->rx, raw->ry, p->deadzone[1], p->eight_way[1]) : 0;
         now = raw->buttons & ((1u << PI_BUTTONS) - 1u);
         now |= (uint32_t)l << PI_LS_UP;
         now |= (uint32_t)r << PI_RS_UP;
@@ -79,6 +80,10 @@ static void base_arcade(IN_PROFILE* p, const char* name) {
     p->bind[PI_CROSS].jvs = IN_B4; p->bind[PI_CIRCLE].jvs = IN_B5; p->bind[PI_R2].jvs = IN_B6;
     p->bind[PI_START].jvs = IN_START;
     p->bind[PI_SELECT].hotkey = HK_COIN;
+    /* both sticks are bound to the d-pad, but only the left one is on: a stick is on by choice */
+    p->bind[PI_LS_UP].jvs = p->bind[PI_RS_UP].jvs = IN_UP; p->bind[PI_LS_DOWN].jvs = p->bind[PI_RS_DOWN].jvs = IN_DOWN;
+    p->bind[PI_LS_LEFT].jvs = p->bind[PI_RS_LEFT].jvs = IN_LEFT; p->bind[PI_LS_RIGHT].jvs = p->bind[PI_RS_RIGHT].jvs = IN_RIGHT;
+    p->stick_on[0] = 1; p->stick_on[1] = 0;
     p->chord[0].a = PI_L3; p->chord[0].b = PI_R3; p->chord[0].hotkey = HK_SHOT; p->chord[0].hold = 0;
     p->nchord = 1;
     p->deadzone[0] = p->deadzone[1] = 40;
@@ -88,13 +93,10 @@ static void make_factory(void) {
     if (factory_made) return;
     factory_made = 1;
     base_arcade(&factory[0], "Arcade");
-    base_arcade(&factory[1], "Arcade con stick");
-    factory[1].bind[PI_LS_UP].jvs = IN_UP; factory[1].bind[PI_LS_DOWN].jvs = IN_DOWN;
-    factory[1].bind[PI_LS_LEFT].jvs = IN_LEFT; factory[1].bind[PI_LS_RIGHT].jvs = IN_RIGHT;
-    base_arcade(&factory[2], "Arcade con hombros dobles");
+    base_arcade(&factory[1], "Sin sticks");
+    factory[1].stick_on[0] = 0;
+    base_arcade(&factory[2], "Hombros dobles");
     factory[2].bind[PI_L1].jvs = IN_B3; factory[2].bind[PI_L2].jvs = IN_B6;
-    factory[2].bind[PI_LS_UP].jvs = IN_UP; factory[2].bind[PI_LS_DOWN].jvs = IN_DOWN;
-    factory[2].bind[PI_LS_LEFT].jvs = IN_LEFT; factory[2].bind[PI_LS_RIGHT].jvs = IN_RIGHT;
 }
 int in_factory_count(void) { return NFACTORY; }
 const IN_PROFILE* in_factory(int i) { make_factory(); return i >= 0 && i < NFACTORY ? &factory[i] : &factory[0]; }

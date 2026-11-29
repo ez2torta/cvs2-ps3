@@ -181,9 +181,20 @@ título del pkg (`PARAM.SFO`) cambia solo con un pkg nuevo.
 
 ## Estado
 
-- **F0 hecha (2026-11-29)**: `ps3/wasm_port/input.[ch]` (capa portable, estado por jugador: perfil, sticks con zona muerta circular, 4 u 8 direcciones,
-  combinaciones con tiempo, atajos por evento) y `tests/input_test.c` (pasa en el contenedor). `app_ps3.c: pad_bits` ya pasa por ella:
-  tres perfiles de fábrica (0 Arcade = lo de hoy; 1 con el stick izquierdo como cruceta; 2 además L1/L2 = B3/B6), elegibles por jugador con
-  `p1profile.txt` y `p2profile.txt` (un número) hasta que exista el menú. **L1 y L2 ya no son atajos de depuración** (quedan libres; los atajos
-  siguen existiendo en el perfil). Release 29 compilada en `build/release/` (delta 143 KB), sin subir ni probar en consola.
-- Pendiente: F1 (lienzo, fuente, bienvenida con dos filas 1P/2P).
+- **F0 hecha (2026-11-29)**: `ps3/wasm_port/input.[ch]` (capa por jugador: perfil, sticks con zona muerta circular, 4 u 8 direcciones,
+  combinaciones, atajos por evento) y `tests/input_test.c`. **Cada stick se activa por separado (`stick_on[2]`); de fábrica solo el izquierdo.**
+  Perfiles de fábrica: *Arcade* (stick izq. activo, der. apagado), *Sin sticks*, *Hombros dobles* (L1=B3, L2=B6). L1 y L2 ya no son atajos de depuración.
+- **F1-F3 hechas (2026-11-29, release 30, sin probar en consola)**:
+  - `ui.[ch]` (lienzo 640x480 con texto Noto Sans OFL generado por `tools/make_font.py` → `font_data.h`), `cfg.[ch]` (`config.ini` y `perfiles.ini`,
+    texto editable), `menu.[ch]` (pantallas), integrado en `app_ps3.c` justo después de iniciar video y mando, antes de instanciar el módulo.
+    `nomenu.txt` en USRDIR lo omite (para pruebas por FTP).
+  - Bienvenida con la foto (alterna `cover_warning.ppm` —la pantalla de aviso "solo para uso en Japón"— y `cover_ratio.ppm` —el Ratio Adjustment—),
+    verificación de la cabecera del ROM, filas 1P y 2P con selector independiente (◄ ►), JUGAR, Opciones, Créditos.
+  - Editor por jugador: perfil, stick izq./der. por separado (sí/no, zona muerta 0-90 % en pasos de 5, 4/8 direcciones), mando físico, botones y
+    atajos (captura "pulsa el botón", quitar con Triángulo), Guardar, Guardar como… (teclado en pantalla), Borrar. Prueba en vivo con los círculos
+    de los sticks y la zona muerta.
+  - Opciones: pasar solas las pantallas iniciales (autoplay; sigue ENCENDIDO por defecto para no romper las pruebas), modelos 3D en el RSX, sonido en
+    hilo propio, restaurar.
+  - Las portadas las toma la app sola de la copia del usuario (frames 300 y 2250 del autoplay, si faltan), sin distribuir imágenes de nadie.
+  - Prueba en PC: `tests/menu_shot.c` (mando simulado, capturas PPM del menú).
+- Pendiente: probar en consola; menú dentro del juego (F4); idioma (por ahora solo español); mandos con mapeos distintos a DualShock.
