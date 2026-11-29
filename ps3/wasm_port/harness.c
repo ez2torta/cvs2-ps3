@@ -41,6 +41,9 @@ volatile uint32_t sv_n; volatile double sv_ms; volatile uint64_t rom_bytes; vola
 /* trace counters, read by the heartbeat thread of the app (trace.txt) */
 volatile uint32_t tr_create, tr_restart, tr_switch, tr_last_to, tr_rom_off, tr_rom_size;
 
+/* memory.grow refused (WASM_RT_GROW_FAILED_HANDLER): the module asked for more than the fixed memory (CVS2_FIXEDMEM) */
+volatile uint32_t grow_fails;
+void cvs2_grow_failed(void) { grow_fails++; }
 
 #define MEM (inst.w2c_memory.data)
 
@@ -305,17 +308,39 @@ u32 w2c_env_host_save_write(struct w2c_env* i, u32 name, u32 p, u32 size) {
 u32 w2c_env_host_rom_size(struct w2c_env* i) { (void)i; return rom_size; }
 u32 w2c_env_syRtcGetDate(struct w2c_env* i, u32 p) { (void)i; (void)p; return 0; }
 
+/* the module's memory is little-endian on every host (patch_w2c.py): its words read and written as such */
+static u32 mem_rd32(u32 a) { return (u32)MEM[a] | (u32)MEM[a + 1] << 8 | (u32)MEM[a + 2] << 16 | (u32)MEM[a + 3] << 24; }
+static void mem_wr32(u32 a, u32 v) { MEM[a] = (uint8_t)v; MEM[a + 1] = (uint8_t)(v >> 8); MEM[a + 2] = (uint8_t)(v >> 16); MEM[a + 3] = (uint8_t)(v >> 24); }
+#ifdef CVS2_APP
+static void say(const char* s);     /* app_ps3.c: the console's log (cvs2_rsx.txt) */
+#endif
+
+/* the game's host_log and printf. On the PPU this read the iovecs' words without swapping them: any message pointed
+   far outside the memory (docs/PLAN-OPTIM-PPU.md, step 0). In the app each line goes to the log too */
 u32 w2c_wasi__snapshot__preview1_fd_write(struct w2c_wasi__snapshot__preview1* i, u32 fd, u32 iov, u32 n, u32 nw) {
     u32 total = 0, k;
+#ifdef CVS2_APP
+    static char line[512];
+    static u32 len;
+#endif
     (void)i;
     for (k = 0; k < n; k++) {
-        u32 p, l;
-        memcpy(&p, MEM + iov + 8 * k, 4);
-        memcpy(&l, MEM + iov + 8 * k + 4, 4);
+        u32 p = mem_rd32(iov + 8 * k), l = mem_rd32(iov + 8 * k + 4);
+        if ((uint64_t)p + l > inst.w2c_memory.size) break;
         fwrite(MEM + p, 1, l, fd == 1 ? stdout : stderr);
+#ifdef CVS2_APP
+        {
+            u32 j;
+            for (j = 0; j < l; j++) {
+                char c = (char)MEM[p + j];
+                if (c == '\n' || len == sizeof line - 1) { line[len] = 0; say(line); len = 0; if (c == '\n') continue; }
+                line[len++] = c;
+            }
+        }
+#endif
         total += l;
     }
-    memcpy(MEM + nw, &total, 4);
+    mem_wr32(nw, total);
     return 0;
 }
 void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1* i, u32 code) {
@@ -551,6 +576,8 @@ int main(int argc, char** argv) {
         fseek(wavf, 40, SEEK_SET); fwrite(&d, 4, 1, wavf);
         fclose(wavf);
     }
+    fprintf(stderr, "memoria wasm al final: %llu bytes (%llu paginas), crecimientos rechazados %u\n",
+            (unsigned long long)inst.w2c_memory.size, (unsigned long long)inst.w2c_memory.pages, (unsigned)grow_fails);
     return 0;
 }
 #endif

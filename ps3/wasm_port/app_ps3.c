@@ -355,10 +355,34 @@ int main(void) {
     {
         int cur = 0;
         uint64_t t_loop = now_tb(), t_all = now_tb();
+        /* the arcade board's speed: 59.79 game frames a second (rate.txt in USRDIR: another number from 50 to 70, or 0 for one
+           game frame per refresh). The game's sound and timer follow it (cvs2_set_rate); the display is slightly faster, so
+           the game waits and the last picture is shown again once in a while */
+        double rate = 59.79, pace_off = 0, gdone = 0;
+        uint64_t t_pace = now_tb();
+        unsigned repeats = 0;
+        { FILE* t = fopen(USR "rate.txt", "rb"); if (t) { double v; if (fscanf(t, "%lf", &v) == 1 && (v == 0 || (v >= 50 && v <= 70))) rate = v; fclose(t); } }
+        if (rate > 0) w2c_cvs2_cvs2_set_rate(&inst, (int)(rate * 1000.0 + 0.5));
+        sayf("ritmo del juego: %.2f frames/s%s", rate, rate > 0 ? "" : " (uno por refresco)");
         for (f = 0; !quit_req; f++) {
             int coin = 0, shot = 0;
             uint32_t p1, p2;
             sysUtilCheckCallback();
+            if (rate > 0) {
+                double due = ms_since(t_pace) * rate / 1000.0 + pace_off;
+                if (due - gdone > 3.0) { pace_off -= due - gdone - 1.0; due = gdone + 1.0; }   /* a long stall is not caught up */
+                if (gdone >= due + 0.5) {
+                    /* ahead of the board: show the last picture again (the other buffer) and wait for the next refresh */
+                    wait_flip();
+                    gcmSetFlip(gctx, cur ^ 1);
+                    rsxFlushBuffer(gctx);
+                    gcmSetWaitFlip(gctx);
+                    repeats++;
+                    f--;
+                    continue;
+                }
+            }
+            gdone += 1.0;
             p1 = pad_bits(0); p2 = pad_bits(1);
             if (autoplay && f < 3000) { int c2 = 0; p1 |= pressed(0, f, &c2); p2 |= pressed(1, f, &c2); coin |= c2; }
             if (pad_coin) { coin = 1; pad_coin = 0; }
@@ -451,9 +475,10 @@ int main(void) {
             if (f % 30 == 29) { char tk[48]; snprintf(tk, sizeof tk, "tick %u", f + 1); say(tk); }
             if (f % 120 == 119) {
                 double el = ms_since(t_loop);
-                sayf("frames %u: %.1f fps | juego %.2f ms | sonido %.2f | build %.2f | gpu-submit %.2f | espera flip %.2f (max %.1f)", f + 1,
-                     120.0 * 1000.0 / el, sg / 120, ss / 120, sb / 120, sd / 120, sw / 120, wmax);
+                sayf("frames %u: %.1f fps | repetidos %u | juego %.2f ms | sonido %.2f | build %.2f | gpu-submit %.2f | espera flip %.2f (max %.1f)", f + 1,
+                     120.0 * 1000.0 / el, repeats, sg / 120, ss / 120, sb / 120, sd / 120, sw / 120, wmax);
                 sayf("audio: ring %u/%u, underruns %u, overruns %u, ajuste %+.3f", aw - ar, ARING, a_under, a_over, a_ratio_adj);
+                sayf("memoria wasm: %.1f MB, crecimientos rechazados %u", (double)inst.w2c_memory.size / 1048576.0, (unsigned)grow_fails);
                 { static uint64_t pr, pb; sayf("rom: %u lecturas, %.1f MB, %.1f ms (max %.1f ms)", (unsigned)(rom_reads - pr), (double)(rom_bytes - pb) / 1048576.0, rom_ms_acc, rom_ms_max); pr = rom_reads; pb = rom_bytes; rom_ms_acc = 0; rom_ms_max = 0; { static uint32_t pc, pr_, ps_; sayf("coro: +%u crear, +%u reiniciar, +%u switch; tex_fail %u", (unsigned)(tr_create - pc), (unsigned)(tr_restart - pr_), (unsigned)(tr_switch - ps_), (unsigned)tfail_acc); pc = tr_create; pr_ = tr_restart; ps_ = tr_switch; tfail_acc = 0; } if (sv_n) { sayf("guardado: %u escrituras, %.1f ms", (unsigned)sv_n, sv_ms); sv_n = 0; sv_ms = 0; } }
                 sg = sb = sd = sw = wmax = ss = 0; t_loop = now_tb();
             }

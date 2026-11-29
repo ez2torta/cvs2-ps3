@@ -6,16 +6,20 @@ W2=/src/build/wasmtools/wabt/share/wabt/wasm2c; WABT=/src/build/wasmtools/wabt
 cd /src/build/gib && rm -rf w2cr && mkdir w2cr
 $WABT/bin/wasm2c cvs2.wasm -n cvs2 --num-outputs=24 -o w2cr/cvs2.c
 python3 /src/ps3/wasm_port/patch_w2c.py w2cr/cvs2-impl.h
+# the memory runtime, copied and patched for the fixed memory (docs/PLAN-OPTIM-PPU.md, step 2); CVS2_FIXEDMEM= (empty) builds it as before
+cp $W2/wasm-rt-mem-impl.c $W2/wasm-rt-mem-impl-helper.inc w2cr/
+python3 /src/ps3/wasm_port/patch_w2c.py --mem w2cr/wasm-rt-mem-impl.c w2cr/wasm-rt-mem-impl-helper.inc
+FIXMEM=${CVS2_FIXEDMEM-134217728}; MEMDEF=${FIXMEM:+-DCVS2_FIXEDMEM=$FIXMEM}
 python3 /src/ps3/wasm_port/gen_stubs.py w2cr/cvs2.h /src/ps3/wasm_port/mine.txt > w2cr/stubs.c
 cd w2cr
 for v in rx_vp; do $P/bin/cgcomp -a -v /src/ps3/wasm_port/shaders/$v.asm $v.vpo; python3 /src/ps3/rsxtest/bin2h.py $v.vpo ${v}_vpo > $v.h; done
 for v in rx_fp_flat rx_fp_dec rx_fp_mod rx_fp_moda rx_fp_deca rx_fp_dbga rx_fp_dbgb rx_fp_dbgc rx_fp_dbgd rx_fp_dbge; do $P/bin/cgcomp -a -f /src/ps3/wasm_port/shaders/$v.asm $v.fpo; python3 /src/ps3/rsxtest/bin2h.py $v.fpo ${v}_fpo > $v.h; done
 cat > cc.sh <<EOS
 #!/bin/sh
-exec $P/ppu/bin/ppu-gcc -std=gnu99 -O2 -mcpu=cell -mhard-float -mno-altivec -ffp-contract=off -fno-strict-aliasing -DWABT_BIG_ENDIAN=1 -DWASM_RT_USE_MMAP=0 -DWASM_RT_TRAP_HANDLER=cvs2_trap -DWASM_RT_USE_STACK_DEPTH_COUNT=0 -DCVS2_APP -DRDX_NATIVE16 -I/src/ps3/wasm_port -I. -include /src/ps3/wasm_bench/stub_ps3/sigjmp_shim.h -I/src/ps3/wasm_bench/stub_ps3 -I. -I$WABT/include -I$W2 -I$P/ppu/include -c "\$1" -o "\$(basename \$1).o"
+exec $P/ppu/bin/ppu-gcc -std=gnu99 -O2 -mcpu=cell -mhard-float -mno-altivec -ffp-contract=off -fno-strict-aliasing -DWABT_BIG_ENDIAN=1 -DWASM_RT_USE_MMAP=0 -DWASM_RT_TRAP_HANDLER=cvs2_trap -DWASM_RT_NONCONFORMING_UNCHECKED_STACK_EXHAUSTION=1 -DWASM_RT_MEMCHECK_BOUNDS_CHECK=1 $MEMDEF -DWASM_RT_GROW_FAILED_HANDLER=cvs2_grow_failed -DCVS2_APP -DRDX_NATIVE16 -I/src/ps3/wasm_port -I. -include /src/ps3/wasm_bench/stub_ps3/sigjmp_shim.h -I/src/ps3/wasm_bench/stub_ps3 -I. -I$WABT/include -I$W2 -I$P/ppu/include -c "\$1" -o "\$(basename \$1).o"
 EOS
 chmod +x cc.sh
-ls cvs2_*.c | grep -v impl > list.txt; echo stubs.c >> list.txt; echo /src/ps3/wasm_port/harness.c >> list.txt; echo /src/ps3/wasm_port/rdx.c >> list.txt; echo /src/ps3/wasm_port/rd_rsx.c >> list.txt; echo $W2/wasm-rt-impl.c >> list.txt; echo $W2/wasm-rt-mem-impl.c >> list.txt
+ls cvs2_*.c | grep -v impl > list.txt; echo stubs.c >> list.txt; echo /src/ps3/wasm_port/harness.c >> list.txt; echo /src/ps3/wasm_port/rdx.c >> list.txt; echo /src/ps3/wasm_port/rd_rsx.c >> list.txt; echo $W2/wasm-rt-impl.c >> list.txt; echo wasm-rt-mem-impl.c >> list.txt
 xargs -P8 -n1 ./cc.sh < list.txt
 $P/ppu/bin/ppu-gcc *.o -L$P/ppu/lib -lrsx -lgcm_sys -lsysutil -lio -laudio -lsysmodule -lrt -lm -o ../cvs2_rsx_ps3.elf
 cd .. && ls -la cvs2_rsx_ps3.elf && $P/bin/sprxlinker cvs2_rsx_ps3.elf && rm -rf pkgg && mkdir -p pkgg/USRDIR

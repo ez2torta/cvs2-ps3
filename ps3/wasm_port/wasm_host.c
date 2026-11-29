@@ -51,7 +51,7 @@ int sdl_save_later(const char* name, const void* data, int size) {
 }
 /* the clock the game reads follows the frames, so a run is the same every time */
 clock_t clock(void) {
-    return (clock_t)frames * 16683;
+    return (clock_t)frames * snd_base_us();
 }
 
 IMPORT("host_rom_read") extern int host_rom_read(uint32_t offset, void* dst, uint32_t size);
@@ -78,6 +78,9 @@ EXPORT("cvs2_init") int cvs2_init(void) {
     }
     host_freeplay = 1;      /* the native runs of the reference used CVS2_FREEPLAY=1 */
     host_divzero_install();
+    /* the ROM cache: on the PC it keeps every block read, up to the whole image (152 MB), which here grows the module's
+       memory until the PS3 can't (docs/PLAN-OPTIM-PPU.md, step 0). 32 MB, the least recently used let go past it */
+    naomi_rom_cache_bytes = 32u << 20;
     naomi_rom_set_reader(&reader);
     rd_begin_frame();
     return naomi_init(&arc_program, "rom") ? 0 : -2;
@@ -92,7 +95,20 @@ EXPORT("cvs2_input") void cvs2_input(uint32_t p1, uint32_t p2, int coin, int tes
 
 /* one frame. mode bit 0: the frame's picture is drawn by rd_soft into the buffer cvs2_fb gives; bit 1: the frame's
    lists are kept for the embedder to read (cvs2_rd_layout says where), until it calls cvs2_rd_begin */
+/* the game's frames a second, in thousandths (59790 = the arcade board's 59.79): each frame's sound and the game's timer
+   are 1/rate long, as port/sdl does with cvs2.cfg's rate. 0 leaves the default (59.94) */
+static int rate_milli;
+EXPORT("cvs2_set_rate") void cvs2_set_rate(int milli) {
+    rate_milli = milli;
+    if (milli > 0) {
+        snd_set_rate(milli / 1000.0);
+    }
+}
+
 EXPORT("cvs2_frame") int cvs2_frame(int mode) {
+    if (rate_milli > 0 && snd_base_us() != (uint32_t)(1000000000.0 / rate_milli + 0.5)) {
+        snd_set_rate(rate_milli / 1000.0);      /* a restart (the test menu and back) puts the sound's statics back */
+    }
     naomi_run_frame();
     frames++;
     if (mode & 1) {
