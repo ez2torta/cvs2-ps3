@@ -36,6 +36,7 @@ static void say(const char* s) {
     if (logf2) { fprintf(logf2, "%s\n", s); fflush(logf2); }
 }
 static void sayf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+void app_say(const char* s);
 #include <stdarg.h>
 static void sayf(const char* fmt, ...) {
     char b[512];
@@ -60,6 +61,7 @@ static void sysutil_cb(u64 status, u64 param, void* usrdata) {
     if (status == SYSUTIL_EXIT_GAME) { quit_req = 1; say("sysutil: EXIT_GAME recibido"); }
 }
 
+static CFG cfg;
 static float disp_aspect = 16.0f / 9.0f;   /* the screen's shape: 4:3 on a CRT or a 4:3 setting, else 16:9 */
 static int video_init(void) {
     videoState st; videoResolution res; videoConfiguration vc;
@@ -67,11 +69,23 @@ static int video_init(void) {
     uint32_t id, i;
     if (!host || rsxInit(&gctx, 0x100000, 16u << 20, host) != 0) { say("rsx: rsxInit fallo"); return -1; }
     if (videoGetState(0, 0, &st) != 0 || st.state != 0) { say("rsx: sin salida de video"); return -1; }
+    /* the output: the console's own setting by default (a 480p 4:3 TV gets no side bars, the wider modes do), or the one the
+       user picked (cfg.out: 1 480p, 2 720p, 3 1080p) when the console takes it; the shape always follows the console's setting */
     id = st.displayMode.resolution;
-    if (videoGetResolutionAvailability(VIDEO_PRIMARY, VIDEO_RESOLUTION_720, VIDEO_ASPECT_AUTO, 0) == 1) id = VIDEO_RESOLUTION_720;
+    /* a console set to 1080p is given 720p: its own scaler does the rest for nothing, where a 1080p picture costs the PPU
+       2.25 times the pixels (the menu got sluggish). 1080p stays a choice (cfg.out 3) */
+    if (cfg.out == 0 && id == VIDEO_RESOLUTION_1080 && videoGetResolutionAvailability(VIDEO_PRIMARY, VIDEO_RESOLUTION_720, VIDEO_ASPECT_AUTO, 0) == 1) id = VIDEO_RESOLUTION_720;
+    {
+        static const int want[4] = { 0, VIDEO_RESOLUTION_480, VIDEO_RESOLUTION_720, VIDEO_RESOLUTION_1080 };
+        int a0 = st.displayMode.aspect == VIDEO_ASPECT_4_3 || st.displayMode.aspect == VIDEO_ASPECT_16_9 ? st.displayMode.aspect : VIDEO_ASPECT_AUTO;
+        if (cfg.out > 0 && cfg.out < 4) {
+            if (videoGetResolutionAvailability(VIDEO_PRIMARY, (u32)want[cfg.out], a0, 0) == 1) id = (u32)want[cfg.out];
+            else sayf("rsx: la consola no ofrece la salida pedida (%d): se usa la suya", cfg.out);
+        }
+    }
     if (videoGetResolution(id, &res) != 0) { say("rsx: videoGetResolution fallo"); return -1; }
     memset(&vc, 0, sizeof vc);
-    vc.resolution = id; vc.format = VIDEO_BUFFER_FORMAT_XRGB; vc.pitch = res.width * 4; vc.aspect = VIDEO_ASPECT_AUTO;
+    vc.resolution = id; vc.format = VIDEO_BUFFER_FORMAT_XRGB; vc.pitch = res.width * 4; vc.aspect = st.displayMode.aspect == VIDEO_ASPECT_4_3 || st.displayMode.aspect == VIDEO_ASPECT_16_9 ? st.displayMode.aspect : VIDEO_ASPECT_AUTO;
     if (videoConfigure(VIDEO_PRIMARY, &vc, NULL, 0) != 0) { say("rsx: videoConfigure fallo"); return -1; }
     dw = res.width; dh = res.height; dpitch = res.width * 4;
     {
@@ -114,7 +128,6 @@ static padInfo pinfo;
 static int pad_coin, pad_shot, pad_dbg, pad_sweep;
 static IN_PROFILE prof[2];
 static IN_STATE in_st[2];
-static CFG cfg;
 static int dbg;      /* debug hotkeys and the detailed log: the menu's option or a debug.txt in USRDIR */
 static uint32_t pad_empty[2];     /* reads with no new data (counted, for the log) */
 static int pad_raw(int port, PAD_RAW* r) {
@@ -134,6 +147,8 @@ static int pad_raw(int port, PAD_RAW* r) {
     last[port] = *r;
     return 1;
 }
+void app_say(const char* s) { say(s); }
+static int pad_menu, sel_hold[2], restart_req;
 static uint32_t pad_bits(int player) {
     PAD_RAW r;
     IN_OUT o;
@@ -149,6 +164,8 @@ static uint32_t pad_bits(int player) {
             lj[player] = o.jvs; lb[player] = r.buttons;
         }
     }
+    /* SELECT held for 1.5 s: the settings menu (the coin is the free play's, so it costs nothing) */
+    if (o.pressed & (1u << PI_SELECT)) { if (++sel_hold[player] == 90) pad_menu = 1; } else sel_hold[player] = 0;
     if (o.events[HK_COIN]) pad_coin = 1;
     if (dbg && o.events[HK_SHOT]) pad_shot = 1;
     if (dbg && o.events[HK_DEBUG]) pad_dbg = 1;
@@ -168,7 +185,15 @@ static void menu_present(const uint32_t* px) {
     uint32_t w = rdg_dst_w(dw, dh), x0 = (dw - w) / 2, x, y;
     static uint32_t xi[2048], xf[2048];
     uint32_t* dst;
+    static unsigned np;
     sysUtilCheckCallback();
+    static uint32_t prev[UI_PW * UI_PH];
+    if (menu_first) np = 0;
+    /* nothing changed on the canvas: no new picture, just a short wait (scaling to the screen is the heavy part) */
+    if (!menu_first && !memcmp(prev, px, sizeof prev)) { usleep(15000); return; }
+    memcpy(prev, px, sizeof prev);
+    if (menu_ingame && (np < 3 || np % 120 == 0)) sayf("menu: cuadro %u", np);
+    np++;
     if (!menu_first) wait_flip();
     menu_first = 0;
     dst = fbuf[menu_cur];
@@ -450,10 +475,10 @@ int main(void) {
     }
     STAGE_STOP(1);
     sysUtilRegisterCallback(0, sysutil_cb, NULL);
-    if (video_init() != 0) return 3;
-    ioPadInit(7);
     cfg_set_dir(USR);
     cfg_load(&cfg);
+    if (video_init() != 0) return 3;
+    ioPadInit(7);
     rdg_set_layout(disp_aspect, cfg.stretch);
     {
         /* the start menu, before anything of the game loads. nomenu.txt skips it (for testing over FTP) */
@@ -469,8 +494,9 @@ int main(void) {
             memset(hdr, 0, sizeof hdr);
             fseek(rom, 0, SEEK_SET); fread(hdr, 1, sizeof hdr, rom); fseek(rom, pos, SEEK_SET);
             say("menu de arranque");
-            if (!menu_run(&mh, hdr, sizeof hdr, USR, &cfg, prof)) { say("menu: salida sin jugar"); return 0; }
+            if (!menu_run(&mh, hdr, sizeof hdr, USR, &cfg, prof)) { say("menu: salida sin jugar"); sysProcessExit(0); }
         }
+        rdg_set_layout(disp_aspect, cfg.stretch);       /* the menu may have changed it */
         sayf("controles: 1P %s (mando %d), 2P %s (mando %d); autoplay %d, modelos RSX %d, sonido en hilo %d", prof[0].name, cfg.pad[0] + 1, prof[1].name, cfg.pad[1] + 1, cfg.autoplay, cfg.gputl, cfg.snd_thread);
         autoplay = cfg.autoplay;
         { FILE* t = fopen(USR "debug.txt", "rb"); int has = t != NULL; if (t) fclose(t); dbg = cfg.debug || has; }
@@ -505,6 +531,7 @@ int main(void) {
         sayf("layout: frame=%u tri=%u state=%u", lay[L_FRAME], lay[L_TRI_SIZE], lay[L_STATE_SIZE]);
     }
     rdg_set_scale(cfg.scale2 ? 2 : 1);
+    sayf("resolucion interna: %s; pantalla %s%s; marco %d", cfg.scale2 ? "2x (1280x960)" : "1x (640x480)", disp_aspect < 1.5f ? "4:3" : "16:9", cfg.stretch ? " estirada" : "", cfg.frame);
     if (rdg_init(gctx, dw, dh, dpitch, lay, say) != 0) { say("rdg_init fallo: sin render"); return 4; }
     if (cfg.frame && rdg_dst_w(dw, dh) < dw) {
         uint32_t* fp = malloc((size_t)dw * dh * 4);
@@ -549,6 +576,27 @@ int main(void) {
                     f--;
                     continue;
                 }
+            }
+            if (pad_menu) {
+                /* the settings menu over the paused game; what needs the picture or the sound rebuilt restarts the game */
+                CFG old = cfg;
+                uint8_t hdr2[256];
+                int p2i;
+                pad_menu = 0; sel_hold[0] = sel_hold[1] = 0;
+                memset(hdr2, 0, sizeof hdr2);
+                { long pos = ftell(rom); fseek(rom, 0, SEEK_SET); fread(hdr2, 1, sizeof hdr2, rom); fseek(rom, pos, SEEK_SET); }
+                menu_cur = cur; menu_first = 1; menu_ingame = 1;
+                say("menu: abierto desde el juego (SELECT)");
+                { MENU_HOST mh = { pad_raw, menu_present, menu_quit }; if (!menu_run(&mh, hdr2, sizeof hdr2, USR, &cfg, prof)) { say("menu: salir del juego"); quit_req = 1; break; } }
+                menu_ingame = 0; cur = menu_cur; wait_flip();
+                for (p2i = 0; p2i < 2; p2i++) memset(&in_st[p2i], 0, sizeof in_st[p2i]);
+                dbg = cfg.debug || dbg;
+                if (cfg.scale2 != old.scale2 || cfg.gputl != old.gputl || cfg.snd_thread != old.snd_thread || cfg.out != old.out || cfg.frame != old.frame || cfg.stretch != old.stretch) {
+                    say("menu: cambios que piden reiniciar el juego");
+                    restart_req = 1; break;
+                }
+                t_pace = now_tb(); gdone = 0; pace_off = 0;
+                continue;
             }
             gdone += 1.0;
             p1 = pad_bits(0); p2 = pad_bits(1);
@@ -677,6 +725,7 @@ int main(void) {
         }
         usleep(200000);
         /* the coroutine threads are parked on semaphores: leave the process explicitly */
+        if (restart_req) { const char* argv[] = { USR "game.self", NULL }; say("reiniciando el juego"); sysProcessExitSpawn2(USR "game.self", argv, NULL, NULL, 0, 1001, SYS_PROCESS_SPAWN_STACK_SIZE_1M); }
         sysProcessExit(0);
     }
     return 0;

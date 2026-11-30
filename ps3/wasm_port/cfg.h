@@ -12,6 +12,7 @@ typedef struct {
     int scale2;             /* the game drawn at 1280x960 inside (sharper edges), then scaled to the screen */
     int stretch;            /* the game's picture stretched to the whole screen (default: kept 4:3) */
     int frame;              /* the side frame: 0 off, 1 original art, 2 the user's marco.png */
+    int out;                /* the video output: 0 the console's own setting, 1 480p, 2 720p, 3 1080p */
     int debug;              /* debug hotkeys (captures, modes) and the detailed text log; off by default */
 } CFG;
 #define PROF_MAX_CUSTOM 24
