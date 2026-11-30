@@ -61,6 +61,14 @@ Ese es el SHA-1 correcto de la imagen descifrada. El archivo tal como lo guarda 
 
 (El CHD de la versión de Dreamcast, o el set americano `cvs2` / GDL-0008, no sirven para esta versión.)
 
+## ¿Por qué WebAssembly?
+
+La respuesta corta, las opciones que se pesaron y lo que cuesta: [`docs/WHY-WASM.md`](docs/WHY-WASM.md) (en español e inglés).
+
+## Contribuir
+
+Issues y pull requests son bienvenidos; el proyecto se mantiene cuando hay tiempo. Ver [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## Compilar
 
 Todo se compila dentro de Docker; ver `docs/BUILD.md`. Resumen:

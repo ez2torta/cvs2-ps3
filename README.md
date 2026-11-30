@@ -61,6 +61,14 @@ That is the right SHA-1 for the decrypted image. The file as the disc holds it (
 
 (The Dreamcast version's CHD, or the American set `cvs2` / GDL-0008, won't do for this version.)
 
+## Why WebAssembly?
+
+The short answer, the options that were weighed and what it costs: [`docs/WHY-WASM.md`](docs/WHY-WASM.md) (English and Spanish).
+
+## Contributing
+
+Issues and pull requests are welcome; the project is maintained when time allows. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## Build
 
 Everything is built inside Docker; see `docs/BUILD.md` (in Spanish). In short:
