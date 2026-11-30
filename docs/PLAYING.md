@@ -2,7 +2,7 @@
 
 ## Instalar
 1. PS3 con HEN o CFW. Instala `cvs2_arcade.pkg` (XMB → Juego → Instalar archivos de paquete). Aparece **CvS2 Naomi Arcade JP**.
-2. Tu imagen `SNKGD_SL.BIN` (Naomi, *Capcom vs. SNK 2 Millionaire Fighting 2001*, Japón, 159.383.552 bytes) en `/dev_hdd0/tmp/`, `/dev_hdd0/game/CVS2NAT01/USRDIR/` o un USB (`/dev_usb000/`).
+2. Tu imagen `SNKGD_SL.BIN` (Naomi, *Capcom vs. SNK 2 Millionaire Fighting 2001*, Japón, 159.383.552 bytes) en `/dev_hdd0/tmp/`, `/dev_hdd0/game/CVS2NAT01/USRDIR/` o un USB (`/dev_usb000/`). Cómo sacarla del CHD (`gdl-0007a.chd`) y su SHA-1: README, «De dónde sale el SNKGD_SL.BIN».
 3. Abre el juego. El primer arranque aplica el juego completo y tarda un poco más.
 
 ## El menú

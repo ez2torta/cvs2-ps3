@@ -18,12 +18,41 @@
 ## Instalar (para jugar)
 
 1. Una PS3 con HEN o CFW.
-2. **Tu propia copia** de la imagen Naomi `SNKGD_SL.BIN` (*Capcom vs. SNK 2 Millionaire Fighting 2001*, GDL-0007A, Japón; 159.383.552 bytes). No se incluye ni se enlaza.
+2. **Tu propia copia** de la imagen Naomi `SNKGD_SL.BIN` (*Capcom vs. SNK 2 Millionaire Fighting 2001*, GDL-0007A, Japón; 159.383.552 bytes). No se incluye ni se enlaza. Si no la tienes, [cómo sacarla del CHD](#de-dónde-sale-el-snkgd_slbin) (abajo).
 3. Descarga `cvs2_arcade.pkg` de [Releases](../../releases) e instálalo desde el XMB (Juego → Instalar archivos de paquete).
 4. Copia `SNKGD_SL.BIN` a `/dev_hdd0/tmp/`, a la carpeta del juego (`/dev_hdd0/game/CVS2NAT01/USRDIR/`) o a un USB (`/dev_usb000/SNKGD_SL.BIN`).
 5. Abre **CvS2 Naomi Arcade JP**. Aparece el menú: X o START para jugar.
 
 Las actualizaciones pequeñas (`patch.bin`) se copian por FTP a `USRDIR/`; el lanzador las aplica al abrir. Más detalle en `docs/PLAYING.md`.
+
+## De dónde sale el SNKGD_SL.BIN
+
+El juego necesita la imagen **descifrada** del disco Naomi. La versión que usamos es el disco **GDL-0007A**, el *Capcom vs. SNK 2 Millionaire Fighting 2001* japonés (set `cvs2mf` de MAME, Rev A). No es un `.bin` suelto de la red: se saca del CHD del set de MAME.
+
+**Qué archivos hacen falta** (los dos de tu propia copia del set; no se incluyen ni se enlazan):
+
+| Archivo | Datos para reconocerlo |
+|---|---|
+| `gdl-0007a.chd` (el disco, un GD-ROM) | 156.733.374 bytes; SHA-1 que muestra `chdman info`: `2c7969edc7ce9af1101d4803b47b321dc05503e8` |
+| `317-5078-com.pic` (el PIC de la placa, trae la clave DES) | 16.384 bytes; SHA-1 `0882d0e12ca4fb81dda2268cd12724a10278c220`; está en los zips del set (`cvs2gd.zip`, `cvs2.zip` o `cvs2mf.zip`) |
+
+**Cómo sacar el `.BIN`** (Python 3, `pip install pycryptodome`; lo hace `tools/make_image.py`, que usa las herramientas `cvs2rom.py` y `chd.py` de gibletto, no hace falta `chdman`):
+
+```sh
+scripts/setup_naomi.sh                      # una vez: baja el código de gibletto a build/gib/repo
+mkdir rom && cp gdl-0007a.chd 317-5078-com.pic rom/    # el PIC suelto, o el zip del set
+python3 tools/make_image.py rom SNKGD_SL.BIN
+```
+
+Lo que hace: lee el archivo `SNKGD_SL.BIN` de la pista de datos del CHD (GD-ROM, ISO9660), lo descifra con la clave del PIC (DES) y comprueba el resultado. Si todo va bien imprime:
+
+```
+SNKGD_SL.BIN: 159383552 bytes, SHA-1 27186663ebae9e8c7206327ba012296b63c29568
+```
+
+Ese es el SHA-1 correcto de la imagen descifrada. El archivo tal como lo guarda el disco (sin descifrar) tiene `0c2b935ae3cfb6c85410a209fec4eab497066d84`; la herramienta acepta cualquiera de los dos si lo dejas en `rom/` junto al PIC. Cópialo después a la PS3 como dice "Instalar".
+
+(El CHD de la versión de Dreamcast, o el set americano `cvs2` / GDL-0008, no sirven para esta versión.)
 
 ## Compilar
 
