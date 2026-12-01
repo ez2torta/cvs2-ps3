@@ -9,7 +9,7 @@
 Cruceta o stick izquierdo para moverte, X acepta, O vuelve, START juega.
 - **JUGAR**: arranca con los perfiles elegidos.
 - **1P / 2P**: ◄ ► cambia el perfil de ese jugador; X lo edita (perfil, stick izquierdo y derecho por separado, zona muerta, 4 u 8 direcciones, mando que usa, botones y atajos, guardar / guardar como / borrar). Cada jugador es independiente.
-- **Opciones**: pasar solas las pantallas iniciales, marco lateral, imagen 4:3 o estirada, resolución 2x, avanzadas (sonido en hilo, modelos 3D en el RSX, depuración), restaurar.
+- **Opciones**: pasar solas las pantallas iniciales (apagado de fábrica), marco lateral, imagen 4:3 o estirada, resolución 2x, avanzadas (sonido en hilo, modelos 3D en el RSX, depuración), restaurar.
 - **Créditos**.
 
 Para reasignar un botón: elige la acción, pulsa X y luego el botón del mando (5 s). Triángulo quita la asignación. SELECT mete moneda (modo gratis). L3+R3 saca una captura solo con la depuración activada.
@@ -22,7 +22,9 @@ Para reasignar un botón: elige la acción, pulsa X y luego el botón del mando 
 | `nomenu.txt` | si existe, se salta el menú |
 | `debug.txt` | si existe, activa la depuración (registro detallado en `cvs2_rsx.txt`) |
 | `rate.txt` | velocidad del juego (50 a 70, o 0); por defecto 59,79 |
-| `cover_warning.ppm`, `cover_ratio.ppm` | capturas de tu juego que usa el menú (se crean solas) |
+| `cover_warning.ppm`, `cover_ratio.ppm` | capturas de tu juego que usa el menú. Se crean una sola vez al activar Opciones → «Pasar solas las pantallas iniciales» y pulsar JUGAR (el juego pulsa START solo y se congela unos segundos al capturar); apágala después. Puedes borrarlos para rehacerlos |
+| `pausa.png` | imagen fija que se ve detrás del XMB al pulsar PS en el menú (16:9; si no existe, usa el arte del marco) |
+| `xmb.txt` | milisegundos entre cuadros mientras el XMB está abierto (por defecto 15) |
 | `patch.bin` | actualización: se aplica al abrir y se borra |
 | `launcher.txt`, `cvs2_rsx.txt` | registros del lanzador y de la app |
 
