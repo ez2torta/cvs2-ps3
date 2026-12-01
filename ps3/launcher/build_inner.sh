@@ -11,5 +11,6 @@ $P/bin/make_self_npdrm launcher.elf $R/lpkg/USRDIR/EBOOT.BIN UP0001-CVS2NAT01_00
 cp $R/game_full.bin $R/lpkg/USRDIR/game_full.bin
 $P/bin/sfo --title 'CvS2 Naomi Arcade JP' --appid CVS2NAT01 -f $P/bin/sfo.xml $R/lpkg/PARAM.SFO
 cp $L/assets/ICON0.PNG $R/lpkg/ICON0.PNG
+cp $L/assets/PIC1.PNG $R/lpkg/PIC1.PNG
 $P/bin/pkg --contentid UP0001-CVS2NAT01_00-0000000000000000 $R/lpkg/ $R/cvs2_arcade.pkg >/dev/null
 ls -la $R/cvs2_arcade.pkg

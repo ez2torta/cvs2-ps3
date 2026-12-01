@@ -14,7 +14,7 @@ void cfg_defaults(CFG* c) {
     snprintf(c->profile[0], sizeof c->profile[0], "%s", in_factory(0)->name);
     snprintf(c->profile[1], sizeof c->profile[1], "%s", in_factory(0)->name);
     c->pad[0] = 0; c->pad[1] = 1;
-    c->autoplay = 1; c->gputl = 0; c->snd_thread = 1; c->debug = 0; c->frame = 0; c->stretch = 0; c->scale2 = 0; c->out = 0;
+    c->autoplay = 0; c->gputl = 0; c->snd_thread = 1; c->debug = 0; c->frame = 0; c->stretch = 0; c->scale2 = 0; c->out = 0;
 }
 
 void prof_clean_name(char* n) {

@@ -56,8 +56,11 @@ static uint32_t dw, dh, dpitch;
 static uint32_t* fbuf[2];
 static uint32_t foff[2];
 static int quit_req;
+static volatile int xmb_open;   /* the PS button XMB is over the app: no scaling (CPU), but keep flipping the last picture */
 static void sysutil_cb(u64 status, u64 param, void* usrdata) {
     (void)param; (void)usrdata;
+    if (status == SYSUTIL_MENU_OPEN) xmb_open = 1;
+    if (status == SYSUTIL_MENU_CLOSE) xmb_open = 0;
     if (status == SYSUTIL_EXIT_GAME) { quit_req = 1; say("sysutil: EXIT_GAME recibido"); }
 }
 
@@ -186,13 +189,40 @@ static void menu_present(const uint32_t* px) {
     static uint32_t xi[2048], xf[2048];
     uint32_t* dst;
     static unsigned np;
-    sysUtilCheckCallback();
     static uint32_t prev[UI_PW * UI_PH];
+    static int was_xmb;
+    sysUtilCheckCallback();
+    /* the XMB needs the app to keep flipping, so when nothing is drawn the last picture is flipped again (cheap) */
+    if (!menu_first && xmb_open) {
+        static int xmb_ms = -1;
+        wait_flip();
+        if (xmb_ms < 0) {   /* xmb.txt in USRDIR: ms between flips while the XMB is open (default 15) */
+            FILE* t = fopen(USR "xmb.txt", "rb");
+            int v = 15;
+            if (t) { if (fscanf(t, "%d", &v) != 1) v = 15; fclose(t); }
+            xmb_ms = v < 1 ? 1 : v > 1000 ? 1000 : v;
+            sayf("xmb: flip cada %d ms", xmb_ms);
+        }
+        if (!was_xmb) {     /* the XMB just opened: a still picture (pausa.png in USRDIR, else the side-frame art), in both buffers */
+            static uint32_t* still;
+            uint32_t yy, b2;
+            if (!still && (still = malloc((size_t)dw * dh * 4))) sayf("xmb: imagen fija %s", frame_build(still, (int)dw, (int)dh, 2, USR "pausa.png") == 2 ? "pausa.png" : "arte propio");
+            if (still) for (b2 = 0; b2 < 2; b2++) for (yy = 0; yy < dh; yy++) memcpy(fbuf[b2] + (size_t)yy * (dpitch / 4), still + (size_t)yy * dw, (size_t)dw * 4);
+            was_xmb = 1;
+        }
+        gcmSetFlip(gctx, menu_cur); rsxFlushBuffer(gctx); gcmSetWaitFlip(gctx);   /* both buffers hold the same picture: normal double buffering */
+        menu_cur ^= 1;
+        usleep((useconds_t)xmb_ms * 1000);
+        return;
+    }
     if (menu_first) np = 0;
     /* nothing changed on the canvas: no new picture, just a short wait (scaling to the screen is the heavy part) */
-    if (!menu_first && !memcmp(prev, px, sizeof prev)) { usleep(15000); return; }
+    if (!menu_first && !was_xmb && !memcmp(prev, px, sizeof prev)) {
+        wait_flip(); gcmSetFlip(gctx, menu_cur ^ 1); rsxFlushBuffer(gctx); gcmSetWaitFlip(gctx); usleep(15000); return;
+    }
+    was_xmb = 0;
     memcpy(prev, px, sizeof prev);
-    if (menu_ingame && (np < 3 || np % 120 == 0)) sayf("menu: cuadro %u", np);
+    if (np < 2 || (menu_ingame && np % 120 == 0)) sayf("menu: cuadro %u%s", np, menu_ingame ? " (en el juego)" : "");
     np++;
     if (!menu_first) wait_flip();
     menu_first = 0;

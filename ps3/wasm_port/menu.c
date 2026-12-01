@@ -328,7 +328,7 @@ static void draw_list(const char* title, const char* sub, const char* const* ite
     footer("X / ◄ ►: cambiar     O: volver");
 }
 static void draw_opt(void) {
-    static const char* h[] = { "Pasar solas: el juego pulsa START hasta el Ratio Match.", "Marco: arte en las barras de los lados; propio = marco.png.",
+    static const char* h[] = { "Pasar solas: pulsa START hasta el Ratio Match; guarda la portada (1 vez).", "Marco: arte en las barras de los lados; propio = marco.png.",
         "Imagen: 4:3 original, o estirada para llenar la pantalla.", "Resolución 2x: bordes más lisos en 720p/1080p; pide más a la GPU.", "Restaurar: perfiles activos, mandos y opciones; tus perfiles se quedan." };
     draw_list("Opciones", "Los controles se editan en 1P y 2P; se guardan en config.ini", opt_items, OPT_N, M.sel[S_OPT], h, 5, 0);
 }
