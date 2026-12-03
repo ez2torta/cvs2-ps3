@@ -8,6 +8,7 @@
 
 - **Training mode** (start menu → ENTRENAMIENTO): a 1v1 session with the characters, grooves, ratio and stage you choose. On-screen readout (state, startup/active/recovery, frame advantage), frame meter, hitboxes, a data table (life, stun, guard, combos), a dummy (still, standing guard, crouching guard, or played by pad 2), infinite life, full super bar and frozen clock. Only active in the training session.
 - **3D models on the RSX** (Advanced options): measured on hardware in China, 10–12 ms per frame drops to 4.3–5.5 ms. The face-culling bug that hid one-sided models (HUD frame and portraits, stage signs) is fixed.
+- **Stages without textures fixed (confirmed on hardware)**: the white stages and the ~20 s freeze seen around frame 40,000 of the demo on older builds are gone. The ROM cache now stays at 32 MB inside a fixed 128 MB of game memory; a 14-minute demo run on the console kept memory flat, with no freezes and every stage textured.
 - **ROM check in the start menu**: besides the Naomi header, it now checks the exact size of `SNKGD_SL.BIN` and says what is wrong ("Tamaño X bytes, se esperan 159383552" or "Cabecera no reconocida: ¿cifrado u otro juego?"). The log `cvs2_rsx.txt` records which file was loaded and its size.
 
 ## Install
@@ -49,7 +50,6 @@ Common causes:
 
 - Training mode and the 3D models on the RSX have been tested on one console and a few stages only.
 - Pressing the **PS button** in the start menu can still make the XMB flicker.
-- Stages without textures (reported in Aomori and London on older builds): fix not confirmed on hardware.
 
 ## Files
 

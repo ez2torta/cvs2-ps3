@@ -9,8 +9,14 @@
 - **Verificado en x86 (build 73, el mismo módulo que la PS3):** 300.000 frames de demo (~83 h de juego) con la memoria wasm
   plana en 112 MB, 0 crecimientos rechazados y ningún aviso de memoria; en los frames del fallo (38.701 y 39.901) carga 81-82
   texturas de 16 bits, como antes. Antes del arreglo, x86 pedía 124 MB en el mismo punto.
-- **Falta en la consola:** nadie ha dejado correr el demo hasta el frame 40.000 con el arreglo (el último log, del 29-11, llega
-  al 8.400 y con autoplay). Protocolo abajo; si sale bien, el bug queda cerrado.
+- **Verificado en la consola (2026-12-03, build 73, modelos 3D en el RSX): CERRADO.** Demo sin tocar el mando hasta el frame
+  51.480 (~14 min): memoria wasm plana en 112 MB, 0 crecimientos rechazados, 0 avisos de memoria, 0 bloques lentos (el peor,
+  7,4 ms de juego; antes 167 ms), 0 fallos de textura y 0 mallas fallidas. En el stage de los frames 38.400-39.600 la PS3 carga
+  41-45 texturas de 16 bits (antes 0; x86 53-56) y a la vista ningún escenario salió blanco. La caché leyó 40,7 MB del disco
+  hasta el frame 40.000 y ninguno después. H1 descartada: los CRC de los dos tramos del ROM en la consola coinciden.
+  Los conteos por formato no calzan exactos con x86 (en 30.600-31.800 la PS3 usa ~31 texturas de formato 0 donde x86 usa
+  formato 1, con totales parecidos): el demo no es idéntico frame a frame entre las dos máquinas; no es el patrón del bug.
+  Log: `build/ps3logs/prueba_stage_2026-12-03/cvs2_rsx.txt` (no versionado).
 
 ### Protocolo de prueba en la consola (~15 minutos, casi todo esperando)
 

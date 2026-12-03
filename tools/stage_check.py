@@ -3,8 +3,9 @@
 
 uso: python3 tools/stage_check.py cvs2_rsx.txt [referencia.csv]
 
-Para las lineas rdx hace falta debug.txt en USRDIR (una cada 600 frames). La referencia por defecto es
-docs/data/stage_tex_ref_x86.csv (el demo en x86 sin entrada). Solo vale para el demo sin tocar nada: sin autoplay
+Para las lineas rdx hace falta debug.txt en USRDIR (una cada 600 frames). La referencia se elige sola:
+docs/data/stage_tex_ref_x86_gputl.csv si el log dice que los modelos 3D van en el RSX, si no stage_tex_ref_x86.csv
+(el demo en x86 sin entrada). Solo vale para el demo sin tocar nada: sin autoplay
 (Opciones -> "Pasar solas las pantallas iniciales" apagado), sin sesion de entrenamiento y sin pulsar el mando; si no, los
 frames no coinciden y la comparacion fmt1 no significa nada (la memoria, los parones y los avisos si valen siempre).
 Plan: docs/PLAN-CAUSA-TEXTURAS-STAGE.md.
@@ -14,7 +15,8 @@ import re
 import sys
 from pathlib import Path
 
-REF = Path(__file__).resolve().parent.parent / "docs" / "data" / "stage_tex_ref_x86.csv"
+DATA = Path(__file__).resolve().parent.parent / "docs" / "data"
+REF, REF_GPU = DATA / "stage_tex_ref_x86.csv", DATA / "stage_tex_ref_x86_gputl.csv"   # sin y con modelos 3D en el RSX
 FMT1_REF_MIN = 40   # el x86 tiene al menos tantas texturas de 16 bits: un stage 3D cargado
 FMT1_PS3_MAX = 10   # y la PS3 casi ninguna: el stage salio blanco
 
@@ -29,7 +31,10 @@ def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     log = open(sys.argv[1], errors="replace").read().splitlines()
-    ref = load_ref(sys.argv[2] if len(sys.argv) > 2 else REF)
+    gpu = any(l.startswith("modelos 3D en el RSX") for l in log)
+    ref_path = Path(sys.argv[2]) if len(sys.argv) > 2 else REF_GPU if gpu else REF
+    print(f"referencia: {ref_path.name}" + (" (el log dice: modelos 3D en el RSX)" if gpu and len(sys.argv) <= 2 else ""))
+    ref = load_ref(ref_path)
     frame, mems, grows, slow, nomem, rom_mb, rdx = 0, [], 0, [], [], 0.0, []
     for line in log:
         m = re.match(r"frames (\d+): ([\d.]+) fps \| repetidos \d+ \| juego ([\d.]+) ms", line)
