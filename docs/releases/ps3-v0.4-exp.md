@@ -20,20 +20,27 @@ Already installed? Rename `game_full.bin` to `patch.bin` and copy it by FTP to `
 
 ## The game does not start? Check your SNKGD_SL.BIN
 
-The file must be the **decrypted** GDL-0007A image (MAME set `cvs2mf`), produced by `python3 tools/make_image.py rom SNKGD_SL.BIN`:
+The file must be the **decrypted** GDL-0007A image (MAME set `cvs2mf`), produced by `python3 tools/make_image.py rom SNKGD_SL.BIN` from these inputs:
 
-| | |
-|---|---|
-| size | `159383552` bytes |
-| SHA-1 | `27186663ebae9e8c7206327ba012296b63c29568` |
-| MD5 | `8f9a62fa7e5b55156dbb8370100f8e47` |
-| SHA-256 | `38fdb297f3c11a780d851c3a0b409cd57cc3f83c0a784deae1e4211e3a6feff5` |
-| CRC32 | `d8be0e96` |
+| input | size (bytes) | SHA-1 | MD5 |
+|---|---|---|---|
+| `gdl-0007a.chd` | 156,733,374 | `96b7719b463f27b4b4386c1c802127d77c006b35` | `e9e2895e76f03183fc49dfd0f3028b3d` |
+| `317-5078-com.pic` (inside the set's zip: `cvs2.zip`, `cvs2gd.zip` or `cvs2mf.zip`) | 16,384 | `0882d0e12ca4fb81dda2268cd12724a10278c220` | `34c1a307d3d0beec836d41d23f9d9ea2` |
+
+The CHD's internal SHA-1 (`chdman info`) is `2c7969edc7ce9af1101d4803b47b321dc05503e8`. A zip's hash depends on how it was packed: check the PIC inside it.
+
+| output `SNKGD_SL.BIN` | size (bytes) | SHA-1 | MD5 |
+|---|---|---|---|
+| **decrypted**: the one the PS3 needs | 159,383,552 | `27186663ebae9e8c7206327ba012296b63c29568` | `8f9a62fa7e5b55156dbb8370100f8e47` |
+| encrypted, as stored on the disc: does **not** work | 159,383,552 | `0c2b935ae3cfb6c85410a209fec4eab497066d84` | `3cee3da68fe3051563301d4f7a7f923a` |
+| GDL-0008 (US disc), decrypted: not supported | 159,383,552 | `1258fc29838da2b7d1202474df2e71be9615350f` | `d829d05776bc0034d31b90dad2f3b259` |
+
+SHA-256 of the good one: `38fdb297f3c11a780d851c3a0b409cd57cc3f83c0a784deae1e4211e3a6feff5`. Or run `python3 tools/check_rom.py SNKGD_SL.BIN` (Python 3 only, no extra packages): it tells which of these files you have.
 
 Common causes:
 
-- **Encrypted file**: taken straight from the GD-ROM/CHD without the PIC decryption. The size may match but the hashes do not.
-- **Another version**: other Naomi discs of CvS2 (e.g. GDL-0008) carry the same header, so the menu's header check passes, but only GDL-0007A is supported. Dreamcast and PS2 images do not work.
+- **Encrypted file**: taken straight from the GD-ROM/CHD without the PIC decryption. The size matches but the hashes do not.
+- **Another version**: GDL-0008 carries the same size and header, so the menu's checks pass, but only GDL-0007A is supported. Dreamcast and PS2 images do not work.
 - **FTP in ASCII mode** or a cut transfer: the size changes. Use binary mode.
 - **Name and place**: exactly `SNKGD_SL.BIN` (on the HDD upper/lower case matters). The app takes the **first** one it finds, in this order: `/dev_usb000/`, `/dev_usb001/`, `/dev_hdd0/game/CVS2NAT01/USRDIR/`, `/dev_hdd0/tmp/`, `/dev_hdd0/`. An old copy on a plugged-in USB drive wins over a good one on the HDD.
 - **Logs**: `/dev_hdd0/tmp/cvs2_rsx.txt` (line `imagen: ...` says which file and how many bytes) and `USRDIR/launcher.txt`. Attach both when you report a problem.

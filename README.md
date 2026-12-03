@@ -38,10 +38,12 @@ The game needs the **decrypted** image of the Naomi disc. The one we use is the 
 
 **The files you need** (both from your own copy of the set; neither is included or linked):
 
-| File | How to recognise it |
-|---|---|
-| `gdl-0007a.chd` (the disc, a GD-ROM) | 156,733,374 bytes; the SHA-1 `chdman info` shows: `2c7969edc7ce9af1101d4803b47b321dc05503e8` |
-| `317-5078-com.pic` (the board's PIC, which holds the DES key) | 16,384 bytes; SHA-1 `0882d0e12ca4fb81dda2268cd12724a10278c220`; it is in the set's zips (`cvs2gd.zip`, `cvs2.zip` or `cvs2mf.zip`) |
+| File | Size (bytes) | SHA-1 | MD5 |
+|---|---|---|---|
+| `gdl-0007a.chd` (the disc, a GD-ROM) | 156,733,374 | `96b7719b463f27b4b4386c1c802127d77c006b35` | `e9e2895e76f03183fc49dfd0f3028b3d` |
+| `317-5078-com.pic` (the board's PIC, holds the DES key; inside the set's zip: `cvs2gd.zip`, `cvs2.zip` or `cvs2mf.zip`) | 16,384 | `0882d0e12ca4fb81dda2268cd12724a10278c220` | `34c1a307d3d0beec836d41d23f9d9ea2` |
+
+The CHD's internal SHA-1 (what `chdman info` shows) is `2c7969edc7ce9af1101d4803b47b321dc05503e8`. A zip's own hash depends on how it was packed: check the PIC inside it instead.
 
 **How to get the `.BIN`** (Python 3, `pip install pycryptodome`; `tools/make_image.py` does it, using gibletto's `cvs2rom.py` and `chd.py`; `chdman` is not needed):
 
@@ -57,9 +59,16 @@ It reads the `SNKGD_SL.BIN` file from the CHD's data track (a GD-ROM, ISO9660), 
 SNKGD_SL.BIN: 159383552 bytes, SHA-1 27186663ebae9e8c7206327ba012296b63c29568
 ```
 
-That is the right SHA-1 for the decrypted image. The file as the disc holds it (still encrypted) has `0c2b935ae3cfb6c85410a209fec4eab497066d84`; the tool takes either one if you leave it in `rom/` next to the PIC. Then copy it to the PS3 as "Install" says.
+The result, and the file it comes from:
 
-(The Dreamcast version's CHD, or the American set `cvs2` / GDL-0008, won't do for this version.)
+| `SNKGD_SL.BIN` | Size (bytes) | SHA-1 | MD5 |
+|---|---|---|---|
+| **decrypted**: the one the PS3 needs | 159,383,552 | `27186663ebae9e8c7206327ba012296b63c29568` | `8f9a62fa7e5b55156dbb8370100f8e47` |
+| encrypted, as the disc holds it: **does not work on the PS3** | 159,383,552 | `0c2b935ae3cfb6c85410a209fec4eab497066d84` | `3cee3da68fe3051563301d4f7a7f923a` |
+
+SHA-256: decrypted `38fdb297f3c11a780d851c3a0b409cd57cc3f83c0a784deae1e4211e3a6feff5`, encrypted `2757a33025df13fc98a4e65abb74a4cb0f107287ce8c654d8bb83d2274a62123`. Both are the same size, so only the hash tells them apart. `make_image.py` takes either one if you leave it in `rom/` next to the PIC. To check any of these files without installing anything: `python3 tools/check_rom.py <file>` (it says which one you have). Then copy it to the PS3 as "Install" says (FTP in **binary** mode; the name exactly `SNKGD_SL.BIN`).
+
+(The Dreamcast version's CHD, or the American set `cvs2` / GDL-0008, won't do for this version. GDL-0008's `SNKGD_SL.BIN` has the same size and header: decrypted SHA-1 `1258fc29838da2b7d1202474df2e71be9615350f`, encrypted `ce1af4eaf9add2cacfc9a0c728263d9e9c12c631`.)
 
 ## Why WebAssembly?
 
