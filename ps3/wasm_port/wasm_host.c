@@ -14,6 +14,9 @@
 #include "rd_list.h"
 #include "snd.h"
 #include <stddef.h>
+#include "system.h"
+#include "pl_work.h"
+#include "work.h"
 
 #define EXPORT(n) __attribute__((export_name(n)))
 #define IMPORT(n) __attribute__((import_module("env"), import_name(n)))
@@ -231,3 +234,66 @@ EXPORT("cvs2_snd_ptr") const int16_t* cvs2_snd_ptr(void) {
 EXPORT("cvs2_fb") uint32_t* cvs2_fb(void) {
     return shot_fb;
 }
+
+/* the lab (tools/lab): where the game's own data lives in the module's memory, so the embedder can read it.
+   what: 0 pl_work[2], 1 sizeof PLAYER_WORK, 2 sys_work, 3 sizeof SYSTEM_WORK, 4 cam_work, 5 sw_copy, 6 sizeof SW_WORK, 7 stage_no */
+EXPORT("cvs2_lab_addr") uint32_t cvs2_lab_addr(int what) {
+    switch (what) {
+    case 0: return (uint32_t)(uintptr_t)pl_work;
+    case 1: return (uint32_t)sizeof(PLAYER_WORK);
+    case 2: return (uint32_t)(uintptr_t)&sys_work;
+    case 3: return (uint32_t)sizeof(SYSTEM_WORK);
+    case 4: return (uint32_t)(uintptr_t)cam_work;
+    case 5: return (uint32_t)(uintptr_t)sw_copy;
+    case 6: return (uint32_t)sizeof(SW_WORK);
+    case 7: return (uint32_t)(uintptr_t)&stage_no;     /* the stage (Sint8): 0 to 10, 11 random */
+    }
+    return 0;
+}
+
+/* the boxes of both fighters in the picture's pixels (640x480), for the training's hitbox view: what the game itself tests in hit.c, put on
+   the screen with the same projection the fighters' sprites use (obj_disp.c spr_pos_get). Each box is six int16: x0, y0, x1, y1, kind, player.
+   kind: 0 body (hurt) box, 1 attack box, 2 push box. Call after a frame, while the camera is as it was drawn. */
+extern void nlMakeModelViewProjectMatrix(float w, float h);
+extern void cam_matrix_set(int no);
+extern void nlUnitMatrix(void);
+extern void nlScreenPoint(float x, float y, float z, float* sx, float* sy, float* sz);
+static int16_t hb_out[24][6];
+static int hb_n;
+/* a pointer of the game's data that really lies in the module's memory, with room for len bytes */
+static int hb_ok(const void* p, size_t len) {
+    uintptr_t a = (uintptr_t)p, mem = (uintptr_t)__builtin_wasm_memory_size(0) * 65536u;
+    return a >= 0x1000 && a + len <= mem;
+}
+static void hb_add(const PLAYER_WORK* w, const HIT_BOX* b, int kind, int player) {
+    float ax, ay, bx, by, z;
+    int cx = (w->rl_flag ? -b->x : b->x) + w->xyz.x.w.h, cy = b->y + w->xyz.y.w.h;
+    if (hb_n >= 24 || b->w <= 0 || b->h <= 0) return;
+    nlScreenPoint((cx - b->w) * 1.625f, (cy + b->h) * 2.0f, -1.0f, &ax, &ay, &z);
+    nlScreenPoint((cx + b->w) * 1.625f, (cy - b->h) * 2.0f, -1.0f, &bx, &by, &z);
+    hb_out[hb_n][0] = (int16_t)ax; hb_out[hb_n][1] = (int16_t)ay; hb_out[hb_n][2] = (int16_t)bx; hb_out[hb_n][3] = (int16_t)by;
+    hb_out[hb_n][4] = (int16_t)kind; hb_out[hb_n][5] = (int16_t)player;
+    hb_n++;
+}
+EXPORT("cvs2_hitboxes") int cvs2_hitboxes(void) {
+    int i;
+    hb_n = 0;
+    cam_matrix_set(0);      /* the stage camera's matrices, as the draw sets them; the model matrix is the unit one */
+    nlUnitMatrix();
+    nlMakeModelViewProjectMatrix(640.0f, 480.0f);
+    for (i = 0; i < 2; i++) {
+        const PLAYER_WORK* w = &pl_work[i];
+        if (!w->be_flag || w->routine_0 != 1) continue;       /* not in a fight: the select's and the menus' memory is other data */
+        if (!hb_ok(w->frame_box, sizeof(FRAME_BOX)) || !hb_ok(w->cg_adrs, sizeof(FRAME_DATA))) continue;
+        if (!hb_ok(w->body_box_tbl0 + w->frame_box->body_box0, sizeof(HIT_BOX)) || !hb_ok(w->body_box_tbl1 + w->frame_box->body_box1, sizeof(HIT_BOX)) ||
+            !hb_ok(w->body_box_tbl2 + w->frame_box->body_box2, sizeof(HIT_BOX)) || !hb_ok(w->push_box_tbl + w->frame_box->push_box, sizeof(HIT_BOX)) ||
+            !hb_ok(w->hit_data_tbl + w->cg_adrs->atck_no, sizeof(HIT_DATA))) continue;
+        hb_add(w, &w->body_box_tbl0[w->frame_box->body_box0], 0, i);
+        hb_add(w, &w->body_box_tbl1[w->frame_box->body_box1], 0, i);
+        hb_add(w, &w->body_box_tbl2[w->frame_box->body_box2], 0, i);
+        if (w->frame_box->push_box) hb_add(w, &w->push_box_tbl[w->frame_box->push_box], 2, i);
+        if (w->cg_adrs->atck_no) hb_add(w, &w->hit_data_tbl[w->cg_adrs->atck_no].box, 1, i);
+    }
+    return hb_n;
+}
+EXPORT("cvs2_hitbox_ptr") const int16_t* cvs2_hitbox_ptr(void) { return &hb_out[0][0]; }

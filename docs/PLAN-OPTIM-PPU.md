@@ -187,3 +187,7 @@ program con luz y niebla, pasadas para los translucidos). Es un trabajo grande y
    escritos en VRAM, sin decodificar por píxel). Objetivo: tex de 1,7 ms a unos 0,4 ms.
 5. (hecho, arriba) Sonido fuera del hilo del juego: `ports/port/snd` compilado nativo (cuidado con el big-endian) en el segundo hilo de la
    PPU o en una SPE (gibletto ya lo separa con `snd_set_defer` en PSP, 3DS y MiSTer).
+
+## Modelos 3D en la GPU, medido en la consola (2026-12-02)
+
+El camino `rd_gpu_tl` (docs/PLAN-GPU-TL.md) funciona en la PS3 con el culling de caras invertido: en China el juego baja de 10-12 ms a 4,3-5,5 ms por frame y se sostienen 60 fps con el entrenamiento activo. Ver el resultado en PLAN-GPU-TL.md.

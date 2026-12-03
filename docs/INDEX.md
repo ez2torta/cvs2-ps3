@@ -6,6 +6,7 @@
 - `PLAN-GPU-TL.md` — modelos 3D transformados e iluminados en el RSX (experimental).
 - `PLAN-LAUNCHER-MENU.md` — el menú de arranque, controles por jugador, perfiles, marco, resolución 2x.
 - `PLAN-CAUSA-TEXTURAS-STAGE.md` — el bug de texturas en stages y su causa.
+- `LAB-INTERACCIONES.md` — el laboratorio de interacciones (runner sin ventana, CSV de resultados, resumen del matchup); `PLAN-LAB-INTERACCIONES.md` su diseño; `docs/lab/` los resultados del piloto Kyo contra Cammy.
 - `BUILD.md` — compilar desde cero. `PLAYING.md` — instalar y usar. `RELEASING.md` — publicar una versión.
 - `UPSTREAM.md` — cómo se relaciona con el código de gibletto.
 

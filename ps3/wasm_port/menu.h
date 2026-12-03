@@ -10,5 +10,7 @@ typedef struct {
 } MENU_HOST;
 /* 1: play (prof[] are the two players' profiles, cfg is saved); 0: leave. rom_hdr: the first bytes of the ROM; covers are read from `dir` */
 extern int menu_ingame;   /* 1 when opened from the game: "CONTINUAR" instead of "JUGAR" */
+#define MENU_ROM_BYTES 159383552u     /* GDL-0007A, decrypted (SHA-1 27186663ebae9e8c7206327ba012296b63c29568) */
+extern uint32_t menu_rom_size;
 int menu_run(const MENU_HOST* h, const uint8_t* rom_hdr, int rom_len, const char* dir, CFG* cfg, IN_PROFILE prof[2]);
 #endif

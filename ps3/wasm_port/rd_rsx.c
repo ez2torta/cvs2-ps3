@@ -37,6 +37,8 @@ static gcmContextData* ctx;
 static uint32_t dw, dh, dpitch, ddoff;
 static uint32_t* rt; static uint32_t rtoff;
 static float disp_aspect = 16.0f / 9.0f; static int disp_stretch;
+static uint32_t* box_tex; static uint32_t box_off; static int box_on;   /* the hitbox layer: a 640x480 ARGB picture over the whole game picture */
+static uint32_t* ovl_tex; static uint32_t ovl_off, ovl_w, ovl_h; static int ovl_on, ovl_y0, ovl_y1;   /* a strip of text over the game picture (the training readout): rows ovl_y0..ovl_y1 of the 480 */
 static uint32_t* frame_tex; static uint32_t frame_off; static int frame_on;   /* the side frame: a picture the size of the display, drawn under the game's 4:3 picture */
 
 static uint32_t* zb; static uint32_t zoff;
@@ -411,14 +413,23 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
             RDX_VERT C = { cx1, cy1, 0, 1, 1, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 }, D = { cx0, cy1, 0, 1, 0, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 };
             q[0] = A; q[1] = B; q[2] = C; q[3] = A; q[4] = C; q[5] = D;
         }
-        if (total + 12 <= MAX_VERTS) {
-            uint32_t at = f->nverts + 6 > MAX_VERTS - 12 ? MAX_VERTS - 12 : f->nverts + 6;
+        if (total + 24 <= MAX_VERTS) {
+            uint32_t at = f->nverts + 6 > MAX_VERTS - 24 ? MAX_VERTS - 24 : f->nverts + 6;
             RDX_VERT fa = { -1.f, 1.f, 0, 1, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0 }, fb_ = { 1.f, 1.f, 0, 1, 1, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0 };
             RDX_VERT fc = { 1.f, -1.f, 0, 1, 1, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 }, fd = { -1.f, -1.f, 0, 1, 0, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 };
             RDX_VERT fq[6];
             fq[0] = fa; fq[1] = fb_; fq[2] = fc; fq[3] = fa; fq[4] = fc; fq[5] = fd;
             memcpy(vb + at, fq, sizeof fq);
             memcpy(vb + at + 6, q, sizeof q);
+            memcpy(vb + at + 18, q, sizeof q);   /* the hitbox layer covers the game picture exactly */
+            if (ovl_on) {   /* the strip: the same x range as the game picture, the rows ovl_y0..ovl_y1 of its 480 */
+                float ya = cy0 + (cy1 - cy0) * (float)ovl_y0 / 480.0f, yb = cy0 + (cy1 - cy0) * (float)ovl_y1 / 480.0f;
+                RDX_VERT oa = { cx0, ya, 0, 1, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0 }, ob = { cx1, ya, 0, 1, 1, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0 };
+                RDX_VERT oc = { cx1, yb, 0, 1, 1, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 }, od = { cx0, yb, 0, 1, 0, 1, 255, 255, 255, 255, 0, 0, 0, 0, 0 };
+                RDX_VERT oq[6];
+                oq[0] = oa; oq[1] = ob; oq[2] = oc; oq[3] = oa; oq[4] = oc; oq[5] = od;
+                memcpy(vb + at + 12, oq, sizeof oq);
+            }
             set_surface(disp_off, dpitch, ddoff, dpitch, (int)dw, (int)dh);
             flat_state();
             rsxSetClearColor(ctx, 0xFF000000u);
@@ -439,6 +450,42 @@ void rdg_draw(RDX_FRAME* f, uint32_t disp_off) {
                     rsxTextureFilter(ctx, 0, 0, GCM_TEXTURE_LINEAR, GCM_TEXTURE_LINEAR, GCM_TEXTURE_CONVOLUTION_QUINCUNX);
                     rsxTextureWrapMode(ctx, 0, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE, 0, GCM_TEXTURE_ZFUNC_LESS, 0);
                     rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, at + (pass ? 6 : 0), 6);
+                }
+                if (ovl_on) {
+                    memset(&t, 0, sizeof t);
+                    t.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_LIN;
+                    t.mipmap = 1; t.dimension = GCM_TEXTURE_DIMS_2D; t.cubemap = GCM_FALSE; t.remap = 0x0000aae4u;
+                    t.width = ovl_w; t.height = ovl_h; t.depth = 1;
+                    t.location = GCM_LOCATION_RSX; t.pitch = ovl_w * 4; t.offset = ovl_off;
+                    use_prog(P_DEC);   /* the texture as it is, alpha included (P_DECA mixes with the fog colour and writes alpha 0) */
+                    rsxSetBlendEnable(ctx, GCM_TRUE);
+                    rsxSetBlendFunc(ctx, GCM_SRC_ALPHA, GCM_ONE_MINUS_SRC_ALPHA, GCM_SRC_ALPHA, GCM_ONE_MINUS_SRC_ALPHA);
+                    rsxSetBlendEquation(ctx, GCM_FUNC_ADD, GCM_FUNC_ADD);
+                    rsxInvalidateTextureCache(ctx, GCM_INVALIDATE_TEXTURE);
+                    rsxLoadTexture(ctx, 0, &t);
+                    rsxTextureControl(ctx, 0, GCM_TRUE, 0 << 8, 12 << 8, GCM_TEXTURE_MAX_ANISO_1);
+                    rsxTextureFilter(ctx, 0, 0, GCM_TEXTURE_LINEAR, GCM_TEXTURE_LINEAR, GCM_TEXTURE_CONVOLUTION_QUINCUNX);
+                    rsxTextureWrapMode(ctx, 0, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE, 0, GCM_TEXTURE_ZFUNC_LESS, 0);
+                    rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, at + 12, 6);
+                    rsxSetBlendEnable(ctx, GCM_FALSE);
+                }
+                if (box_on) {
+                    memset(&t, 0, sizeof t);
+                    t.format = GCM_TEXTURE_FORMAT_A8R8G8B8 | GCM_TEXTURE_FORMAT_LIN;
+                    t.mipmap = 1; t.dimension = GCM_TEXTURE_DIMS_2D; t.cubemap = GCM_FALSE; t.remap = 0x0000aae4u;
+                    t.width = 320; t.height = 240; t.depth = 1;
+                    t.location = GCM_LOCATION_RSX; t.pitch = 320 * 4; t.offset = box_off;
+                    use_prog(P_DEC);
+                    rsxSetBlendEnable(ctx, GCM_TRUE);
+                    rsxSetBlendFunc(ctx, GCM_SRC_ALPHA, GCM_ONE_MINUS_SRC_ALPHA, GCM_SRC_ALPHA, GCM_ONE_MINUS_SRC_ALPHA);
+                    rsxSetBlendEquation(ctx, GCM_FUNC_ADD, GCM_FUNC_ADD);
+                    rsxInvalidateTextureCache(ctx, GCM_INVALIDATE_TEXTURE);
+                    rsxLoadTexture(ctx, 0, &t);
+                    rsxTextureControl(ctx, 0, GCM_TRUE, 0 << 8, 12 << 8, GCM_TEXTURE_MAX_ANISO_1);
+                    rsxTextureFilter(ctx, 0, 0, GCM_TEXTURE_LINEAR, GCM_TEXTURE_LINEAR, GCM_TEXTURE_CONVOLUTION_QUINCUNX);
+                    rsxTextureWrapMode(ctx, 0, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE, GCM_TEXTURE_CLAMP_TO_EDGE, 0, GCM_TEXTURE_ZFUNC_LESS, 0);
+                    rsxDrawVertexArray(ctx, GCM_TYPE_TRIANGLES, at + 18, 6);
+                    rsxSetBlendEnable(ctx, GCM_FALSE);
                 }
             }
         }
@@ -464,6 +511,39 @@ int rdg_set_frame(const uint32_t* argb) {
     if (!frame_tex) { frame_tex = alloc_rsx(64, dpitch * dh, &frame_off); if (!frame_tex) return -1; }
     memcpy(frame_tex, argb, (size_t)dpitch * dh);
     frame_on = 1;
+    return 0;
+}
+/* the readout strip: argb is w x h pixels (w * 4 a multiple of 64), shown over rows y0..y1 of the game's 480; NULL takes it off.
+   alpha blended: the texture's own alpha */
+int rdg_set_overlay(const uint32_t* argb, uint32_t w, uint32_t h, int y0, int y1) {
+    if (!argb) { ovl_on = 0; return 0; }
+    if (w * 4 * h > 1280u * 4 * 360u) return -1;
+    if (!ovl_tex) { ovl_tex = alloc_rsx(64, 1280u * 4 * 360u, &ovl_off); if (!ovl_tex) return -1; }
+    {   /* the copy into video memory is slow: of the strip only the rows that differ from the last one sent go (the meter moves, the text rarely) */
+        static uint32_t shadow[1280u * 360u]; static uint32_t sh_w, sh_h;
+        uint32_t r, r0 = 0, r1 = h;
+        if (sh_w == w && sh_h == h) {
+            while (r0 < h && !memcmp(shadow + (size_t)r0 * w, argb + (size_t)r0 * w, (size_t)w * 4)) r0++;
+            r1 = h;
+            while (r1 > r0 && !memcmp(shadow + (size_t)(r1 - 1) * w, argb + (size_t)(r1 - 1) * w, (size_t)w * 4)) r1--;
+        }
+        r = r1 > r0 ? r1 - r0 : 0;
+        if (r) { memcpy(ovl_tex + (size_t)r0 * w, argb + (size_t)r0 * w, (size_t)r * w * 4); memcpy(shadow + (size_t)r0 * w, argb + (size_t)r0 * w, (size_t)r * w * 4); }
+        sh_w = w; sh_h = h;
+    }
+    ovl_w = w; ovl_h = h;
+    ovl_y0 = y0; ovl_y1 = y1; ovl_on = 1;
+    return 0;
+}
+/* the hitbox layer: argb is 320x240 (half the game picture), copied into video memory; NULL takes it off */
+int rdg_set_boxes(const uint32_t* argb) { return rdg_set_boxes_rows(argb, 0, 239); }
+/* only rows y0..y1 changed: the copy into video memory (slow, uncached) is the cost, so it is limited to them */
+int rdg_set_boxes_rows(const uint32_t* argb, int y0, int y1) {
+    if (!argb) { box_on = 0; return 0; }
+    if (!box_tex) { box_tex = alloc_rsx(64, 320u * 4 * 240u, &box_off); if (!box_tex) return -1; y0 = 0; y1 = 239; }
+    if (y0 < 0) y0 = 0; if (y1 > 239) y1 = 239;
+    if (y0 <= y1) memcpy(box_tex + (size_t)y0 * 320, argb + (size_t)y0 * 320, (size_t)(y1 - y0 + 1) * 320u * 4u);
+    box_on = 1;
     return 0;
 }
 void rdg_stats(char* buf, int n) {

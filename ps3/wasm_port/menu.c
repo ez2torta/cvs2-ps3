@@ -14,13 +14,13 @@
 #define C_SEL    RGBA(255, 214, 90, 70)
 
 enum { N_UP = 1, N_DOWN = 2, N_LEFT = 4, N_RIGHT = 8, N_OK = 16, N_BACK = 32, N_START = 64, N_TRI = 128 };
-enum { S_MAIN, S_EDIT, S_MAP, S_OPT, S_CRED, S_KEY, S_ADV };
+enum { S_MAIN, S_EDIT, S_MAP, S_OPT, S_CRED, S_KEY, S_ADV, S_TRN, S_SES };
 
 static struct {
     const MENU_HOST* h;
     CFG* cfg;
     const char* dir;
-    int scr, sel[8], frame, play, done;
+    int scr, sel[9], frame, play, done;
     IN_PROFILE cur[2], snap[2];   /* each player's working profile and what it was when loaded */
     int ply;                      /* the player being edited */
     int rom_ok;
@@ -110,12 +110,13 @@ static void sel_text(char* o, int n, const IN_PROFILE* p) {
 void app_say(const char* s);
 #define TR(s) do { if (menu_ingame) app_say(s); } while (0)
 int menu_ingame;     /* opened from the game (SELECT held): the first item goes back to it */
-static const char* const main_items[] = { "JUGAR", "1P", "2P", "Opciones", "Créditos", "Salir del juego" };
+static const char* const main_items[] = { "JUGAR", "ENTRENAMIENTO", "1P", "2P", "Opciones", "Salir del juego" };
 static void draw_pad_dot(int x, int y, int p) {
     PAD_RAW r;
     int ok = M.h->pad(M.cfg->pad[p], &r) && r.connected;
     ui_circle(x, y, 5, ok ? C_GREEN : C_RED, 1);
 }
+static int main_n(void) { return menu_ingame && M.cfg->tr_ses ? 7 : 6; }   /* the 7th: back to the normal mode, only while training */
 static void draw_main(void) {
     int i, y = 86, cw = 296, ch = 222;
     backdrop("Capcom vs. SNK 2", "Millionaire Fighting 2001  ·  Naomi (arcade)  ·  versión japonesa");
@@ -137,13 +138,14 @@ static void draw_main(void) {
     ui_text(20, y + 42, "Nativo en PS3, no es emulación", C_DIM, 0);
     /* the items */
     {
-        int x = 338, w = 284, ys[6] = { 80, 128, 190, 252, 290, 328 }, hs[6] = { 46, 58, 58, 34, 34, 34 };
-        for (i = 0; i < 6; i++) {
+        int x = 338, w = 284, ys[7] = { 78, 128, 170, 232, 300, 336, 372 }, hs[7] = { 44, 34, 58, 58, 30, 30, 30 }, n = main_n();
+        for (i = 0; i < n; i++) {
             int sel = M.sel[S_MAIN] == i, yy = ys[i];
             row(x, yy, w, hs[i], sel);
             if (i == 0) ui_text_c(x + w / 2, yy - 1, menu_ingame ? "CONTINUAR" : main_items[0], sel ? C_GOLD : C_TEXT, 1);
-            else if (i <= 2) {
-                int p = i - 1;
+            else if (i == 1) ui_text_c(x + w / 2, yy + 7, main_items[1], sel ? C_GOLD : C_TEXT, 0);
+            else if (i <= 3) {
+                int p = i - 2;
                 char t[64], s[64];
                 snprintf(t, sizeof t, "%dP", p + 1);
                 ui_text(x + 12, yy + 4, t, C_GOLD, 0);
@@ -153,11 +155,13 @@ static void draw_main(void) {
                 if (dirty(p)) strncat(s, "  (sin guardar)", sizeof s - strlen(s) - 1);
                 ui_text(x + 52, yy + 30, s, C_DIM, 0);
                 draw_pad_dot(x + w - 18, yy + 16, p);
-            } else ui_text_c(x + w / 2, yy + 5, main_items[i], sel ? C_GOLD : C_TEXT, 0);
+            } else ui_text_c(x + w / 2, yy + 5, i == 6 ? "MODO ARCADE (reinicia el juego)" : main_items[i], sel ? C_GOLD : C_TEXT, 0);
         }
-        ui_text(x, 372, "1P y 2P: perfil, sticks y mando", C_DIM, 0);
-        ui_text(x, 392, "propios. Cada stick se activa por", C_DIM, 0);
-        ui_text(x, 412, "separado (de fábrica, el izquierdo).", C_DIM, 0);
+        if (n == 6) {
+        ui_text(x, 384, "JUGAR: contra la máquina. 1P y 2P: perfil, sticks y mando", C_DIM, 0);
+        ui_text(x, 402, "propios. ENTRENAMIENTO: sesión 1v1 con", C_DIM, 0);
+        ui_text(x, 420, "medidor, tabla y trucos (solo ahí).", C_DIM, 0);
+        }
     }
     footer("X / START: jugar     ◄ ►: cambiar perfil     X en 1P o 2P: editar");
 }
@@ -299,19 +303,48 @@ static void draw_map(void) {
 }
 
 /* ---------- options / credits / keyboard ---------- */
-static const char* const opt_items[] = { "Pasar solas las pantallas iniciales", "Marco lateral", "Imagen del juego", "Resolución del juego", "Opciones avanzadas...", "Restaurar valores de fábrica", "Atrás" };
-#define OPT_N 7
-static const char* const adv_items[] = { "Salida de video", "Sonido en un hilo propio", "Modelos 3D en el RSX (experimental)", "Depuración (atajos y registro)", "Atrás" };
+static const char* const opt_items[] = { "Pasar solas las pantallas iniciales", "Marco lateral", "Imagen del juego", "Resolución del juego", "Créditos", "Opciones avanzadas...", "Restaurar valores de fábrica", "Atrás" };
+#define OPT_N 8
+static const char* const adv_items[] = { "Salida de video", "Sonido en un hilo propio", "Modelos 3D en la GPU (más rápido)", "Depuración (atajos y registro)", "Atrás" };
 #define ADV_N 5
+static const char* const trn_items[] = { "Sesión 1v1: personajes, groove, ratio y escenario...", "Lectura en pantalla (estado, S/A/R, ventaja)", "Medidor de frames (cajitas de colores)", "Cajas de golpe (hitboxes)", "Tabla de datos (vida, stun, guardia, combos)", "Rival (dummy)", "Vida infinita", "Barra de super llena", "Reloj detenido", "Atrás" };
+#define TRN_N 10
+static const char* const ses_names[48] = { "Ryu", "Ken", "Chun-Li", "Guile", "Zangief", "Dhalsim", "E. Honda", "Blanka", "Vega", "Sagat", "M. Bison", "Sakura", "Cammy", "Akuma", "Morrigan", "Evil Ryu",
+    "Kyo", "Iori", "Terry", "Ryo", "Mai", "Kim", "Geese", "Yamazaki", "Raiden", "Rugal", "Vice", "Benimaru", "Yuri", "King", "Nakoruru", "Orochi Iori",
+    "Balrog", "Dan", "Joe", "Eagle", "Maki", "Kyosuke", "Athena", "Chang", "Todoh", "Rock", "Hibiki", "Haohmaru", "Yun", "Shin Gouki", "God Rugal", "Rolento" };
+static const char* const ses_grooves[6] = { "C (Capcom)", "A (Capcom)", "P (Capcom)", "S (SNK)", "N (SNK)", "K (SNK)" };
+static const char* const ses_stages[11] = { "0  Japón: festival de linternas", "1  China: salón rojo", "2  Desierto: dunas", "3  Países Bajos: molinos", "4  Inglaterra: calle del bus", "5  Glaciar", "6  EE. UU.: ciudad al atardecer",
+    "7  Osaka: ring", "8  Techo bajo la lluvia", "9  Ciudad en llamas", "10 Entrenamiento: cuadrícula" };
+static const char* const ses_items[] = { "Personaje del jugador 1", "Groove del jugador 1", "Personaje del jugador 2", "Groove del jugador 2", "Escenario", "EMPEZAR entrenamiento 1v1", "Volver al modo normal (reinicia el juego)", "Atrás" };
+#define SES_N 7
+static int ses_col;   /* the column the cursor is in: 0 player 1, 1 player 2 */
+static const char* onoff(int v);
 static void draw_list(const char* title, const char* sub, const char* const* items, int n, int sel_i, const char* help[], int nhelp, int is_adv) {
-    int i;
+    int i, pitch = n > 8 ? 30 : 34;
     backdrop(title, sub);
     for (i = 0; i < n; i++) {
-        int yy = 76 + i * 34, sel = sel_i == i;
+        int yy = 76 + i * pitch, sel = sel_i == i;
         const char* v = NULL;
-        row(30, yy, 580, 34, sel);
+        row(30, yy, 580, pitch, sel);
         ui_text(44, yy + 5, items[i], sel ? C_GOLD : C_TEXT, 0);
-        if (!is_adv) {
+        if (is_adv == 2) {
+            if (i == 0 && M.cfg->tr_ses) v = "(activo)";
+            if (i == 1) v = onoff(M.cfg->tr_read);
+            if (i == 2) v = onoff(M.cfg->tr_meter);
+            if (i == 3) v = onoff(M.cfg->tr_box);
+            if (i == 4) v = onoff(M.cfg->tr_stats);
+            if (i == 5) v = M.cfg->tr_dummy == 0 ? "Lo juega el mando 2" : M.cfg->tr_dummy == 1 ? "Quieto" : M.cfg->tr_dummy == 2 ? "Guarda de pie" : "Guarda agachado";
+            if (i == 6) v = onoff(M.cfg->tr_life);
+            if (i == 7) v = onoff(M.cfg->tr_gauge);
+            if (i == 8) v = onoff(M.cfg->tr_clock);
+        } else if (is_adv == 3) {
+            if (i == 0) v = ses_names[M.cfg->tr_ch[0]];
+            if (i == 1) v = ses_grooves[M.cfg->tr_gr[0]];
+            if (i == 2) v = ses_names[M.cfg->tr_ch[1]];
+            if (i == 3) v = ses_grooves[M.cfg->tr_gr[1]];
+            if (i == 4) v = ses_stages[M.cfg->tr_stage];
+            if (i == 5 && M.cfg->tr_ses) v = "(activo)";
+        } else if (!is_adv) {
             if (i == 0) v = onoff(M.cfg->autoplay);
             if (i == 1) v = M.cfg->frame == 0 ? "Apagado" : M.cfg->frame == 1 ? "Predeterminado" : "Personalizado (marco.png)";
             if (i == 2) v = M.cfg->stretch ? "Estirada a toda la pantalla" : "4:3 (original)";
@@ -324,7 +357,7 @@ static void draw_list(const char* title, const char* sub, const char* const* ite
         }
         if (v) ui_text_r(596, yy + 5, v, sel ? C_GOLD : C_DIM, 0);
     }
-    for (i = 0; i < nhelp; i++) ui_text(30, 332 + i * 22, help[i], C_DIM, 0);
+    { int hy = 76 + n * pitch + 6; if (hy < 332) hy = 332; for (i = 0; i < nhelp; i++) ui_text(30, hy + i * 22, help[i], C_DIM, 0); }
     footer("X / ◄ ►: cambiar     O: volver");
 }
 static void draw_opt(void) {
@@ -332,8 +365,41 @@ static void draw_opt(void) {
         "Imagen: 4:3 original, o estirada para llenar la pantalla.", "Resolución 2x: bordes más lisos en 720p/1080p; pide más a la GPU.", "Restaurar: perfiles activos, mandos y opciones; tus perfiles se quedan." };
     draw_list("Opciones", "Los controles se editan en 1P y 2P; se guardan en config.ini", opt_items, OPT_N, M.sel[S_OPT], h, 5, 0);
 }
+static void draw_trn(void) {
+    static const char* h[] = { "Se aplican al volver al juego, sin reiniciar. Abre este menú con SELECT sostenido.", "Medidor: verde = arranque, rojo = activo, azul = recuperación, amarillo = golpeado, naranja = guardia.",
+        "Cajas: azul = cuerpo (donde te pegan), rojo = golpe, verde = empuje.  Rival: sustituye al mando 2 (guarda atrás; con K groove también hace JD).", "Barra de super: 3 niveles (48 por nivel); en grooves con otra barra puede quedar a medias." };
+    draw_list("Entrenamiento", "Todo esto solo vale en el entrenamiento (el modo normal no lo usa)", trn_items, TRN_N, M.sel[S_TRN], h, 4, 2);
+}
+static void draw_ses(void) {
+    static const char* lab[3] = { "Personaje", "Groove", "Ratio" };
+    static const char* h[] = { "◄ ►: cambiar valor     Triángulo: pasar de columna (jugador 1 / jugador 2)", "EMPEZAR: el juego arranca solo hasta una pelea 1v1 con lo elegido (tarda unos segundos).",
+        "Ratio: más ratio = más vida y más daño recibido por golpe (el 1 es el más débil, el 4 el más resistente)." };
+    int c, r, sel = M.sel[S_SES];
+    char rt[16];
+    backdrop("Entrenamiento 1v1", "Elige personajes, groove, ratio y escenario");
+    for (c = 0; c < 2; c++) {
+        int x = 30 + c * 296;
+        ui_text(x + 8, 74, c ? "JUGADOR 2" : "JUGADOR 1", c ? C_GOLD : C_TEXT, 0);
+        for (r = 0; r < 3; r++) {
+            int yy = 98 + r * 52, on = sel == r && ses_col == c;
+            const char* v = r == 0 ? ses_names[M.cfg->tr_ch[c]] : r == 1 ? ses_grooves[M.cfg->tr_gr[c]] : (snprintf(rt, sizeof rt, "%d", M.cfg->tr_ratio[c] + 1), rt);
+            row(x, yy, 282, 46, on);
+            ui_text(x + 12, yy + 4, lab[r], C_DIM, 0);
+            ui_text(x + 12, yy + 22, v, on ? C_GOLD : C_TEXT, 0);
+        }
+    }
+    for (r = 3; r < SES_N; r++) {
+        int yy = 98 + 3 * 52 + (r - 3) * 32, on = sel == r;
+        row(30, yy, 578, 30, on);
+        ui_text(44, yy + 4, ses_items[r + 1], on ? C_GOLD : C_TEXT, 0);
+        if (r == 3) ui_text_r(596, yy + 4, ses_stages[M.cfg->tr_stage], on ? C_GOLD : C_DIM, 0);
+        if (r == 4 && M.cfg->tr_ses) ui_text_r(596, yy + 4, "(activo)", on ? C_GOLD : C_DIM, 0);
+    }
+    for (r = 0; r < 3; r++) ui_text(30, 400 + r * 20, h[r], C_DIM, 0);
+    footer("X / ◄ ►: cambiar     Triángulo: columna     O: volver");
+}
 static void draw_adv(void) {
-    static const char* h[] = { "Salida: automática = la de la consola (720p si es 1080p); 4:3 sin bordes.", "Sonido en hilo propio: lo normal; apagado es para pruebas.", "Modelos 3D en el RSX: la GPU calcula los modelos (experimental).",
+    static const char* h[] = { "Salida: automática = la de la consola (720p si es 1080p); 4:3 sin bordes.", "Sonido en hilo propio: lo normal; apagado es para pruebas.", "Modelos 3D en la GPU: el RSX calcula los modelos; en China el juego baja de 11 a 5 ms por frame.",
         "Depuración: captura con L3+R3, atajos y registro detallado." };
     draw_list("Opciones avanzadas", "Para pruebas; lo normal es dejarlas como están", adv_items, ADV_N, M.sel[S_ADV], h, 4, 1);
 }
@@ -391,16 +457,17 @@ static void do_save(int as_new) {
 }
 static void update_main(unsigned nav) {
     int* s = &M.sel[S_MAIN];
-    step_sel(s, 6, nav);
-    if (nav & N_START) { M.play = 1; M.done = 1; return; }
-    if (*s >= 1 && *s <= 2) {
-        int p = *s - 1, d = (nav & N_RIGHT) ? 1 : (nav & N_LEFT) ? -1 : 0;
+    step_sel(s, main_n(), nav);
+    if (nav & N_START) { if (!menu_ingame) M.cfg->tr_ses = 0; M.play = 1; M.done = 1; return; }   /* from the start menu START and JUGAR are the normal game: against the machine */
+    if (*s >= 2 && *s <= 3) {
+        int p = *s - 2, d = (nav & N_RIGHT) ? 1 : (nav & N_LEFT) ? -1 : 0;
         if (d) { int n = prof_count(); load_player(p, (cur_index(p) + n + d) % n); }
         if (nav & N_OK) { M.ply = p; M.sel[S_EDIT] = 0; memset(&M.live, 0, sizeof M.live); goto_scr(S_EDIT); }
     } else if (nav & N_OK) {
-        if (*s == 0) { M.play = 1; M.done = 1; }
-        else if (*s == 3) goto_scr(S_OPT);
-        else if (*s == 4) goto_scr(S_CRED);
+        if (*s == 0) { if (!menu_ingame) M.cfg->tr_ses = 0; M.play = 1; M.done = 1; }
+        else if (*s == 1) { M.sel[S_TRN] = 0; goto_scr(S_TRN); }
+        else if (*s == 4) { M.sel[S_OPT] = 0; goto_scr(S_OPT); }
+        else if (*s == 6) { M.cfg->tr_ses = 0; M.cfg->tr_go = 1; cfg_save(M.cfg); M.play = 1; M.done = 1; }   /* from the training: the normal game, which restarts */
         else if (*s == 5) { M.play = 0; M.done = 1; }       /* leave: menu_run gives 0 */
     }
 }
@@ -468,9 +535,45 @@ static void update_opt(unsigned nav) {
     case 1: M.cfg->frame = (M.cfg->frame + ((nav & N_LEFT) ? 2 : 1)) % 3; break;
     case 2: M.cfg->stretch ^= 1; break;
     case 3: M.cfg->scale2 ^= 1; break;
-    case 4: if (nav & N_OK) { M.sel[S_ADV] = 0; goto_scr(S_ADV); } break;
-    case 5: if (nav & N_OK) { cfg_defaults(M.cfg); load_player(0, 0); load_player(1, 0); cfg_save(M.cfg); } break;
-    case 6: if (nav & N_OK) { cfg_save(M.cfg); goto_scr(S_MAIN); } break;
+    case 4: if (nav & N_OK) goto_scr(S_CRED); break;
+    case 5: if (nav & N_OK) { M.sel[S_ADV] = 0; goto_scr(S_ADV); } break;
+    case 6: if (nav & N_OK) { cfg_defaults(M.cfg); load_player(0, 0); load_player(1, 0); cfg_save(M.cfg); } break;
+    case 7: if (nav & N_OK) { cfg_save(M.cfg); goto_scr(S_MAIN); } break;
+    }
+}
+static void update_trn(unsigned nav) {
+    int* s = &M.sel[S_TRN], t = (nav & (N_OK | N_LEFT | N_RIGHT)) != 0;
+    step_sel(s, TRN_N, nav);
+    if (nav & N_BACK) { cfg_save(M.cfg); goto_scr(S_MAIN); return; }
+    if (!t) return;
+    switch (*s) {
+    case 0: if (nav & N_OK) { M.sel[S_SES] = 0; goto_scr(S_SES); } break;
+    case 1: M.cfg->tr_read ^= 1; break;
+    case 2: M.cfg->tr_meter ^= 1; break;
+    case 3: M.cfg->tr_box ^= 1; break;
+    case 4: M.cfg->tr_stats ^= 1; break;
+    case 5: M.cfg->tr_dummy = (M.cfg->tr_dummy + ((nav & N_LEFT) ? 3 : 1)) % 4; break;
+    case 6: M.cfg->tr_life ^= 1; break;
+    case 7: M.cfg->tr_gauge ^= 1; break;
+    case 8: M.cfg->tr_clock ^= 1; break;
+    case 9: if (nav & N_OK) { cfg_save(M.cfg); goto_scr(S_MAIN); } break;
+    }
+}
+static int ses_wrap(int v, int n, unsigned nav) { return (v + ((nav & N_LEFT) ? n - 1 : 1)) % n; }
+static void update_ses(unsigned nav) {
+    int* s = &M.sel[S_SES], t = (nav & (N_OK | N_LEFT | N_RIGHT)) != 0, c = ses_col;
+    step_sel(s, SES_N, nav);
+    if (nav & N_TRI) ses_col = 1 - ses_col;
+    if (nav & N_BACK) { cfg_save(M.cfg); goto_scr(S_TRN); return; }
+    if (!t) return;
+    switch (*s) {
+    case 0: do M.cfg->tr_ch[c] = ses_wrap(M.cfg->tr_ch[c], 48, nav); while (M.cfg->tr_ch[c] == 45 || M.cfg->tr_ch[c] == 46); break;   /* the bosses are left out */
+    case 1: M.cfg->tr_gr[c] = ses_wrap(M.cfg->tr_gr[c], 6, nav); break;
+    case 2: M.cfg->tr_ratio[c] = ses_wrap(M.cfg->tr_ratio[c], 4, nav); break;
+    case 3: M.cfg->tr_stage = ses_wrap(M.cfg->tr_stage, 11, nav); break;
+    case 4: if (nav & N_OK) { M.cfg->tr_ses = 1; M.cfg->tr_go = 1; cfg_save(M.cfg); M.play = 1; M.done = 1; } break;
+    case 5: if (nav & N_OK) { M.cfg->tr_ses = 0; M.cfg->tr_go = 1; cfg_save(M.cfg); M.play = 1; M.done = 1; } break;
+    case 6: if (nav & N_OK) { cfg_save(M.cfg); goto_scr(S_TRN); } break;
     }
 }
 static void update_adv(unsigned nav) {
@@ -510,6 +613,7 @@ static int contains(const uint8_t* h, int n, const char* s) {
     for (i = 0; i + l <= n; i++) if (!memcmp(h + i, s, (size_t)l)) return 1;
     return 0;
 }
+uint32_t menu_rom_size;     /* the size of SNKGD_SL.BIN, set by the app before menu_run (0: not known) */
 int menu_run(const MENU_HOST* h, const uint8_t* hdr, int len, const char* dir, CFG* cfg, IN_PROFILE prof[2]) {
     char path[300];
     int p;
@@ -524,7 +628,11 @@ int menu_run(const MENU_HOST* h, const uint8_t* hdr, int len, const char* dir, C
         int a = contains(hdr, len, "NAOMI"), b = contains(hdr, len, "CAPCOM VS SNK 2"), c = contains(hdr, len, "JAPAN");
         M.rom_ok = a && b && c;
         snprintf(M.rom_txt, sizeof M.rom_txt, "NAOMI · CAPCOM VS SNK 2 · JAPAN");
-        if (!M.rom_ok) snprintf(M.rom_txt, sizeof M.rom_txt, "La cabecera del ROM no es la esperada");
+        if (!M.rom_ok) snprintf(M.rom_txt, sizeof M.rom_txt, "Cabecera no reconocida: ¿cifrado u otro juego?");
+    }
+    if (menu_rom_size && menu_rom_size != MENU_ROM_BYTES) {    /* a truncated copy (FTP in ASCII mode, a cut transfer) or another disc */
+        M.rom_ok = 0;
+        snprintf(M.rom_txt, sizeof M.rom_txt, "Tamaño %u bytes, se esperan %u", (unsigned)menu_rom_size, (unsigned)MENU_ROM_BYTES);
     }
     TR("menu_run: perfiles cargados");
     snprintf(path, sizeof path, "%smarco.png", dir);
@@ -551,7 +659,9 @@ int menu_run(const MENU_HOST* h, const uint8_t* hdr, int len, const char* dir, C
         case S_MAP: update_map(nav); draw_map(); break;
         case S_OPT: update_opt(nav); draw_opt(); break;
         case S_ADV: update_adv(nav); draw_adv(); break;
-        case S_CRED: if (nav & (N_BACK | N_OK)) goto_scr(S_MAIN); draw_cred(); break;
+        case S_TRN: update_trn(nav); draw_trn(); break;
+        case S_SES: update_ses(nav); draw_ses(); break;
+        case S_CRED: if (nav & (N_BACK | N_OK)) goto_scr(S_OPT); draw_cred(); break;
         case S_KEY: update_key(nav); draw_key(); break;
         }
         h->present(ui_px);

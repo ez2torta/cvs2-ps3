@@ -19,4 +19,7 @@ uint32_t rdg_dst_w(uint32_t dw, uint32_t dh);      /* the width in pixels of the
 void rdg_set_scale(int s);   /* the internal resolution: 1 = 640x480, 2 = 1280x960 (before rdg_init) */
 int rdg_scale(void);
 int rdg_set_frame(const uint32_t* argb);   /* the side frame (display-sized ARGB), NULL = none */
+int rdg_set_overlay(const uint32_t* argb, uint32_t w, uint32_t h, int y0, int y1);   /* a text strip over the game picture (training readout); NULL = off */
+int rdg_set_boxes_rows(const uint32_t* argb, int y0, int y1);   /* the same, copying only rows y0..y1 (the rest unchanged since the last call) */
+int rdg_set_boxes(const uint32_t* argb);   /* the hitbox layer: 320x240 ARGB over the whole game picture; NULL = off */
 #endif

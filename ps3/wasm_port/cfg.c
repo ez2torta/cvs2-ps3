@@ -14,7 +14,7 @@ void cfg_defaults(CFG* c) {
     snprintf(c->profile[0], sizeof c->profile[0], "%s", in_factory(0)->name);
     snprintf(c->profile[1], sizeof c->profile[1], "%s", in_factory(0)->name);
     c->pad[0] = 0; c->pad[1] = 1;
-    c->autoplay = 0; c->gputl = 0; c->snd_thread = 1; c->debug = 0; c->frame = 0; c->stretch = 0; c->scale2 = 0; c->out = 0;
+    c->autoplay = 0; c->gputl = 1; c->snd_thread = 1; c->debug = 0; c->tr_ses = 0; c->tr_ch[0] = 16; c->tr_gr[0] = 5; c->tr_ch[1] = 12; c->tr_gr[1] = 0; c->tr_stage = 1; c->tr_ratio[0] = c->tr_ratio[1] = 3; c->tr_go = 0; c->tr_stats = 1; c->tr_dummy = c->tr_box = c->tr_read = c->tr_meter = c->tr_life = c->tr_gauge = c->tr_clock = 0; c->frame = 0; c->stretch = 0; c->scale2 = 0; c->out = 0;
 }
 
 void prof_clean_name(char* n) {
@@ -78,6 +78,22 @@ void cfg_load(CFG* c) {
             else if (!strcmp(ln, "modelos_rsx")) c->gputl = atoi(v) != 0;
             else if (!strcmp(ln, "sonido_hilo")) c->snd_thread = atoi(v) != 0;
             else if (!strcmp(ln, "depuracion")) c->debug = atoi(v) != 0;
+            else if (!strcmp(ln, "entr_lectura")) c->tr_read = atoi(v) != 0;
+            else if (!strcmp(ln, "entr_datos")) c->tr_stats = atoi(v) != 0;
+            else if (!strcmp(ln, "entr_medidor")) c->tr_meter = atoi(v) != 0;
+            else if (!strcmp(ln, "entr_cajas")) c->tr_box = atoi(v) != 0;
+            else if (!strcmp(ln, "entr_dummy")) { int d = atoi(v); c->tr_dummy = d >= 0 && d <= 3 ? d : 0; }
+            else if (!strcmp(ln, "entr_vida")) c->tr_life = atoi(v) != 0;
+            else if (!strcmp(ln, "entr_super")) c->tr_gauge = atoi(v) != 0;
+            else if (!strcmp(ln, "entr_reloj")) c->tr_clock = atoi(v) != 0;
+            else if (!strcmp(ln, "ses_activa")) c->tr_ses = atoi(v) != 0;
+            else if (!strcmp(ln, "ses_p1_personaje")) { int d = atoi(v); c->tr_ch[0] = d >= 0 && d < 48 ? d : 16; }
+            else if (!strcmp(ln, "ses_p2_personaje")) { int d = atoi(v); c->tr_ch[1] = d >= 0 && d < 48 ? d : 12; }
+            else if (!strcmp(ln, "ses_p1_groove")) { int d = atoi(v); c->tr_gr[0] = d >= 0 && d <= 5 ? d : 5; }
+            else if (!strcmp(ln, "ses_p2_groove")) { int d = atoi(v); c->tr_gr[1] = d >= 0 && d <= 5 ? d : 0; }
+            else if (!strcmp(ln, "ses_p1_ratio")) { int d = atoi(v); c->tr_ratio[0] = d >= 0 && d <= 3 ? d : 3; }
+            else if (!strcmp(ln, "ses_p2_ratio")) { int d = atoi(v); c->tr_ratio[1] = d >= 0 && d <= 3 ? d : 3; }
+            else if (!strcmp(ln, "ses_escenario")) { int d = atoi(v); c->tr_stage = d >= 0 && d <= 10 ? d : 1; }
             else if (!strcmp(ln, "resolucion_2x")) c->scale2 = atoi(v) != 0;
             else if (!strcmp(ln, "salida")) { int o = atoi(v); c->out = o >= 0 && o <= 3 ? o : 0; }
             else if (!strcmp(ln, "pantalla_estirada")) c->stretch = atoi(v) != 0;
@@ -137,8 +153,8 @@ int cfg_save(const CFG* c) {
     snprintf(path, sizeof path, "%sconfig.ini", dir);
     f = fopen(path, "wb");
     if (!f) return -1;
-    fprintf(f, "# CvS2 Naomi para PS3: lo que guarda el menu de arranque\nversion=1\np1.perfil=%s\np2.perfil=%s\np1.mando=%d\np2.mando=%d\nautoplay=%d\nmodelos_rsx=%d\nsonido_hilo=%d\ndepuracion=%d\nmarco=%d\npantalla_estirada=%d\nresolucion_2x=%d\nsalida=%d\n",
-            c->profile[0], c->profile[1], c->pad[0], c->pad[1], c->autoplay, c->gputl, c->snd_thread, c->debug, c->frame, c->stretch, c->scale2, c->out);
+    fprintf(f, "# CvS2 Naomi para PS3: lo que guarda el menu de arranque\nversion=1\np1.perfil=%s\np2.perfil=%s\np1.mando=%d\np2.mando=%d\nautoplay=%d\nmodelos_rsx=%d\nsonido_hilo=%d\ndepuracion=%d\nmarco=%d\npantalla_estirada=%d\nresolucion_2x=%d\nsalida=%d\nentr_lectura=%d\nentr_medidor=%d\nentr_datos=%d\nentr_cajas=%d\nentr_dummy=%d\nentr_vida=%d\nentr_super=%d\nentr_reloj=%d\nses_activa=%d\nses_p1_personaje=%d\nses_p1_groove=%d\nses_p2_personaje=%d\nses_p2_groove=%d\nses_escenario=%d\nses_p1_ratio=%d\nses_p2_ratio=%d\n",
+            c->profile[0], c->profile[1], c->pad[0], c->pad[1], c->autoplay, c->gputl, c->snd_thread, c->debug, c->frame, c->stretch, c->scale2, c->out, c->tr_read, c->tr_meter, c->tr_stats, c->tr_box, c->tr_dummy, c->tr_life, c->tr_gauge, c->tr_clock, c->tr_ses, c->tr_ch[0], c->tr_gr[0], c->tr_ch[1], c->tr_gr[1], c->tr_stage, c->tr_ratio[0], c->tr_ratio[1]);
     fclose(f);
     snprintf(path, sizeof path, "%sperfiles.ini", dir);
     f = fopen(path, "wb");

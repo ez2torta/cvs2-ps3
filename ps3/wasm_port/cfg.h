@@ -13,6 +13,19 @@ typedef struct {
     int stretch;            /* the game's picture stretched to the whole screen (default: kept 4:3) */
     int frame;              /* the side frame: 0 off, 1 original art, 2 the user's marco.png */
     int out;                /* the video output: 0 the console's own setting, 1 480p, 2 720p, 3 1080p */
+    int tr_read;            /* training: the readout on screen (state, startup/active/recovery, advantage) */
+    int tr_stats;           /* training: the data table (life, stun, guard, super, hit and combo damage) */
+    int tr_meter;           /* training: the frame meter (coloured boxes per frame) */
+    int tr_box;             /* training: the hitboxes (body, attack and push boxes) drawn over the fighters */
+    int tr_dummy;           /* training: what player 2 does: 0 the pad, 1 still, 2 guards standing, 3 guards crouching */
+    int tr_life;            /* training cheat: life refilled when the fighter is free */
+    int tr_gauge;           /* training cheat: super gauge full */
+    int tr_clock;           /* training cheat: the round clock stopped at 99 */
+    int tr_ses;             /* the 1v1 training session: the game starts straight into a fight with the choices below */
+    int tr_ch[2], tr_gr[2]; /* the session's character (pl_type) and groove (0 C, 1 A, 2 P, 3 S, 4 N, 5 K) of each side */
+    int tr_ratio[2];        /* each side's ratio less one (0 to 3) */
+    int tr_stage;           /* the session's stage (0 to 10) */
+    int tr_go;              /* not saved: the menu asked for the session to start now (the game restarts) */
     int debug;              /* debug hotkeys (captures, modes) and the detailed text log; off by default */
 } CFG;
 #define PROF_MAX_CUSTOM 24

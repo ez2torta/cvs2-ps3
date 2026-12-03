@@ -26,6 +26,9 @@
 #include "menu.h"
 #include "ui.h"
 #include "frame.h"
+#include "train.h"
+#include "train_view.h"
+#include "train_boot.h"
 
 #define USR "/dev_hdd0/game/CVS2NAT01/USRDIR/"
 #define TB_HZ 79800000.0
@@ -179,6 +182,92 @@ static uint32_t pad_bits(int player) {
 /* the start menu's screen: its canvas (UI_PW x UI_PH) scaled smoothly to the 4:3 box of the display */
 static int menu_cur, menu_first = 1;
 static int menu_quit(void) { sysUtilCheckCallback(); return quit_req; }
+
+/* the training readout (docs/PLAN-LAB-INTERACCIONES.md, phase 5): what the menu's Entrenamiento screen switches, live (cfg.tr_*; a
+   training.txt in USRDIR also turns the readout on). The state of both fighters, the current move's startup / active / recovery, the frame
+   advantage after each contact, the frame meter and the cheats; the numbers are the lab's (train.h) */
+static TRAIN trn; static int trn_ready;
+static uint32_t trn_sig, trn_hsig; static int trn_shown, trn_skip;
+static uint32_t box_px[TV_BW * TV_BH]; static int box_shown;
+static double trn_ms, trn_box_ms, trn_pre_ms, trn_cmp_ms, trn_up_ms;   /* what the training costs a frame, summed over the 120 of a log line */
+static int trn_nhb; static uint32_t trn_hbptr;   /* the boxes of this frame, asked of the module in trn_pre: the sound's thread is inside it once snd_kick has run */
+static void box_frame(int on) {
+    if (!on) { if (box_shown) { rdg_set_boxes(NULL); box_shown = 0; } return; }
+    static int plo, phi;   /* rows the previous frame's boxes covered: they are cleared in box_px, so they are copied too */
+    int lo, hi;
+    if (!box_shown) { plo = 0; phi = TV_BH - 1; }   /* first frame (or after being off): everything */
+    tv_boxes(box_px, MEM + trn_hbptr, trn_nhb);
+    lo = plo < tv_ylo ? plo : tv_ylo; hi = phi > tv_yhi ? phi : tv_yhi;
+    rdg_set_boxes_rows(box_px, lo, hi);
+    plo = tv_ylo; phi = tv_yhi;
+    box_shown = 1;
+}
+/* everything that calls into the module, before snd_kick (the module is one thread at a time: they share its shadow stack pointer) */
+static void trn_pre(const CFG* cfg) {
+    if (!cfg->tr_ses) { trn.fighting = 0; trn_nhb = 0; return; }   /* the training view, cheats and dummy belong to the training mode only */
+    train_update(&trn, MEM, (uint32_t)inst.w2c_memory.size);
+    train_cheats(&trn, MEM, cfg->tr_life, cfg->tr_gauge, cfg->tr_clock);
+    trn_nhb = 0;
+    if (cfg->tr_box && trn.fighting) { trn_nhb = (int)w2c_cvs2_cvs2_hitboxes(&inst); trn_hbptr = w2c_cvs2_cvs2_hitbox_ptr(&inst); }
+}
+static void trn_frame(const CFG* cfg, int on_screen) {
+    int i, j, show = cfg->tr_read || cfg->tr_meter || cfg->tr_stats, y1;
+    uint32_t sig = 2166136261u, hsig = 2166136261u, *p;
+    char tx[5][64];
+    if (!on_screen) return;
+    { uint64_t tb0 = now_tb(); box_frame(cfg->tr_box && trn.fighting); trn_box_ms += ms_since(tb0); }
+    if (!show || !trn.fighting) { if (trn_shown) { rdg_set_overlay(NULL, 0, 0, 0, 0); trn_shown = 0; } trn_sig = 0; trn_hsig = 0; return; }   /* menus, select, intros: nothing on screen */
+    train_text(&trn, tx);
+    if (cfg->tr_stats) { char tb[TRAIN_ROWS][32]; int sd; for (sd = 0; sd < 2; sd++) { train_table(&trn, sd, tb); for (i = 0; i < TRAIN_ROWS; i++) for (j = 0; tb[i][j]; j++) sig = (sig ^ (uint8_t)tb[i][j]) * 16777619u; } }
+    for (i = 0; i < 5; i++) for (j = 0; tx[i][j]; j++) sig = (sig ^ (uint8_t)tx[i][j]) * 16777619u;
+    sig = (sig ^ (uint32_t)(cfg->tr_read * 4 + cfg->tr_meter * 2 + cfg->tr_stats)) * 16777619u;
+    for (i = 0; i < 2; i++) for (j = 0; j < TRAIN_HIST; j++) hsig = (hsig ^ trn.hist[i][j]) * 16777619u;
+    /* the strip is a lot of pixels to compose and to copy (3 ms measured on the PS3 when done every frame): it is redrawn when something
+       changed, but no more often than every third frame (20 Hz reads the same to the eye) */
+    if (trn_shown && ++trn_skip < 3) return;
+    if (trn_shown && sig == trn_sig && hsig == trn_hsig) { trn_skip = 2; return; }   /* nothing changed: look again next frame */
+    trn_sig = sig; trn_hsig = hsig; trn_skip = 0;
+    { uint64_t t0 = now_tb(); p = tv_strip(&trn, cfg->tr_read, cfg->tr_meter, cfg->tr_stats, &y1); trn_cmp_ms += ms_since(t0); }
+    { uint64_t t0 = now_tb(); rdg_set_overlay(p, UI_PW, (uint32_t)(y1 - TRN_Y0) * UI_S, TRN_Y0, y1); trn_up_ms += ms_since(t0); }
+    trn_shown = 1;
+}
+
+/* the 1v1 training session (cfg.tr_ses): the game runs by itself, with no picture and no sound, from its start to a live fight between the
+   characters, grooves and stage of the menu (train_boot.h: the pad presses a player would make, and a few writes over what the selects
+   picked). A progress bar keeps the screen alive; the module is the only thread running. */
+static void menu_present(const uint32_t* px);
+static void trn_session(const CFG* cfg, int* curp) {
+    TBOOT tb;
+    unsigned f; int stable = 0;
+    memset(&tb, 0, sizeof tb);
+    tb.ch[0] = cfg->tr_ch[0]; tb.ch[1] = cfg->tr_ch[1]; tb.gr[0] = cfg->tr_gr[0]; tb.gr[1] = cfg->tr_gr[1]; tb.stage = cfg->tr_stage; tb.ratio[0] = cfg->tr_ratio[0]; tb.ratio[1] = cfg->tr_ratio[1];
+    tb.pl = w2c_cvs2_cvs2_lab_addr(&inst, 0); tb.plsz = w2c_cvs2_cvs2_lab_addr(&inst, 1); tb.sy = w2c_cvs2_cvs2_lab_addr(&inst, 2);
+    tb.stage_addr = w2c_cvs2_cvs2_lab_addr(&inst, 7); tb.force_at = 1000;   /* before the select loads the faces: the portraits then match the fighters */
+    sayf("sesion 1v1: P1 %d/%d, P2 %d/%d, escenario %d", tb.ch[0], tb.gr[0], tb.ch[1], tb.gr[1], tb.stage);
+    menu_cur = *curp; menu_first = 1;
+    for (f = 0; f < 6000 && !quit_req; f++) {
+        int coin = 0;
+        uint32_t p1 = tb_bits(0, f, &coin), p2 = tb_bits(1, f, &coin);
+        if (f % 8 == 0) sysUtilCheckCallback();
+        tb_force(&tb, MEM, f);
+        w2c_cvs2_cvs2_input(&inst, p1, p2, coin, 0);
+        w2c_cvs2_cvs2_frame(&inst, 0);
+        w2c_cvs2_cvs2_snd_frame(&inst);   /* the sound's frame as in normal play (its output dropped): the game's music commands are taken in order, not all at once when it starts */
+        if (f % 25 == 0) {
+            unsigned w = f > 2500 ? 500 : f / 5;
+            ui_clear(RGB(10, 12, 28));
+            ui_text_c(UI_W / 2, 190, "Preparando el entrenamiento 1v1...", RGB(255, 255, 255), 1);
+            ui_rect(70, 250, 500, 14, RGB(40, 44, 70));
+            ui_rect(70, 250, (int)w, 14, RGB(240, 200, 70));
+            menu_present(ui_px);
+        }
+        if (f > 2300 && tb_live(&tb, MEM)) { if (++stable >= 30) break; } else stable = 0;
+    }
+    sayf("sesion 1v1: la pelea esta lista (frame %u)", f);
+    *curp = menu_cur;
+    wait_flip();
+}
+
 static inline uint32_t lerp8(uint32_t a, uint32_t b, uint32_t t) {   /* a to b by t/256, the channels in two halves */
     uint32_t rb = (((a & 0x00FF00FFu) * (256 - t) + (b & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
     uint32_t g = (((a & 0x0000FF00u) * (256 - t) + (b & 0x0000FF00u) * t) >> 8) & 0x0000FF00u;
@@ -497,6 +586,8 @@ int main(void) {
     }
     if (!rom) { say("SNKGD_SL.BIN no encontrado (USB o USRDIR)"); return 1; }
     fseek(rom, 0, SEEK_END); rom_size = (uint32_t)ftell(rom);
+    menu_rom_size = rom_size;
+    sayf("imagen: %u bytes (se esperan %u)%s", (unsigned)rom_size, (unsigned)MENU_ROM_BYTES, rom_size == MENU_ROM_BYTES ? "" : " TAMANO INCORRECTO");
     {
         sys_sem_attr_t at;
         memset(&at, 0, sizeof at);
@@ -515,8 +606,9 @@ int main(void) {
         FILE* t = fopen(USR "nomenu.txt", "rb");
         int skip = t != NULL, k2;
         if (t) fclose(t);
+        { FILE* o = fopen(USR "sesion_ya.tmp", "rb"); if (o) { fclose(o); remove(USR "sesion_ya.tmp"); skip = 1; } }   /* the in-game menu asked for a session or the normal mode: straight to the game */
         for (k2 = 0; k2 < 2; k2++) { int i = prof_find(cfg.profile[k2]); prof_get(i < 0 ? 0 : i, &prof[k2]); }
-        if (skip) say("menu de arranque omitido (nomenu.txt)");
+        if (skip) say("menu de arranque omitido (nomenu.txt o reinicio pedido por el menu)");
         else {
             uint8_t hdr[256];
             MENU_HOST mh = { pad_raw, menu_present, menu_quit };
@@ -525,6 +617,7 @@ int main(void) {
             fseek(rom, 0, SEEK_SET); fread(hdr, 1, sizeof hdr, rom); fseek(rom, pos, SEEK_SET);
             say("menu de arranque");
             if (!menu_run(&mh, hdr, sizeof hdr, USR, &cfg, prof)) { say("menu: salida sin jugar"); sysProcessExit(0); }
+            cfg.tr_go = 0;      /* the session (if asked for) starts with this run of the game */
         }
         rdg_set_layout(disp_aspect, cfg.stretch);       /* the menu may have changed it */
         sayf("controles: 1P %s (mando %d), 2P %s (mando %d); autoplay %d, modelos RSX %d, sonido en hilo %d", prof[0].name, cfg.pad[0] + 1, prof[1].name, cfg.pad[1] + 1, cfg.autoplay, cfg.gputl, cfg.snd_thread);
@@ -572,6 +665,9 @@ int main(void) {
             free(fp);
         }
     }
+    { FILE* t = fopen(USR "training.txt", "rb"); if (t) { fclose(t); cfg.tr_read = 1; say("training.txt: lectura en pantalla activada"); }
+    }
+    { train_reset(&trn, w2c_cvs2_cvs2_lab_addr(&inst, 0), w2c_cvs2_cvs2_lab_addr(&inst, 1), w2c_cvs2_cvs2_lab_addr(&inst, 2)); trn_ready = 1; }
     STAGE_STOP(5);
     say("bucle");
     {
@@ -585,10 +681,11 @@ int main(void) {
         unsigned repeats = 0;
         { FILE* t = fopen(USR "rate.txt", "rb"); if (t) { double v; if (fscanf(t, "%lf", &v) == 1 && (v == 0 || (v >= 50 && v <= 70))) rate = v; fclose(t); } }
         { FILE* t = fopen(USR "novsnd.txt", "rb"); if (t || !cfg.snd_thread) { if (t) fclose(t); say("sonido en el hilo del juego"); } else { snd_start(); say(sn_on ? "sonido en un hilo propio" : "sonido: no se pudo crear el hilo"); } }
-        { FILE* t = fopen(USR "gputl.txt", "rb"); if (t) fclose(t); if (t || cfg.gputl) { w2c_cvs2_cvs2_set_gpu_tl(&inst, 1); say("modelos 3D en el RSX"); } }
+        { FILE* t = fopen(USR "gputl.txt", "rb"); if (t) fclose(t); if (t || cfg.gputl) { w2c_cvs2_cvs2_set_gpu_tl(&inst, 1); rdg_set_cull_flip(1); say("modelos 3D en el RSX (culling de caras invertido: verificado en la consola)"); } }
         { FILE* t = fopen(USR "cullflip.txt", "rb"); if (t) { fclose(t); rdg_set_cull_flip(1); say("culling de los modelos invertido (cullflip.txt)"); } }
         if (rate > 0) w2c_cvs2_cvs2_set_rate(&inst, (int)(rate * 1000.0 + 0.5));
         sayf("ritmo del juego: %.2f frames/s%s", rate, rate > 0 ? "" : " (uno por refresco)");
+        if (cfg.tr_ses) { trn_session(&cfg, &cur); t_pace = now_tb(); gdone = 0; pace_off = 0; }
         for (f = 0; !quit_req; f++) {
             int coin = 0, shot = 0;
             uint32_t p1, p2;
@@ -621,6 +718,7 @@ int main(void) {
                 menu_ingame = 0; cur = menu_cur; wait_flip();
                 for (p2i = 0; p2i < 2; p2i++) memset(&in_st[p2i], 0, sizeof in_st[p2i]);
                 dbg = cfg.debug || dbg;
+                if (cfg.tr_go) { FILE* o = fopen(USR "sesion_ya.tmp", "wb"); if (o) fclose(o); cfg.tr_go = 0; say(cfg.tr_ses ? "menu: empezar la sesion de entrenamiento 1v1 (reinicia)" : "menu: volver al modo normal (reinicia)"); restart_req = 1; break; }
                 if (cfg.scale2 != old.scale2 || cfg.gputl != old.gputl || cfg.snd_thread != old.snd_thread || cfg.out != old.out || cfg.frame != old.frame || cfg.stretch != old.stretch) {
                     say("menu: cambios que piden reiniciar el juego");
                     restart_req = 1; break;
@@ -632,6 +730,7 @@ int main(void) {
             p1 = pad_bits(0); p2 = pad_bits(1);
             if (autoplay && f < 3000) { int c2 = 0; p1 |= pressed(0, f, &c2); p2 |= pressed(1, f, &c2); coin |= c2; }
             if (pad_coin) { coin = 1; pad_coin = 0; }
+            if (cfg.tr_ses && (f == 60 || f == 120)) { FILE* t = fopen(USR "sesshot.txt", "rb"); if (t) { fclose(t); shot = 1; shot_lite = 0; } }   /* sesshot.txt: the session's own frames 60 and 120, to compare with x86 (the same script, the same frames) */
             for (k = 0; k < sizeof shot_frames / sizeof shot_frames[0]; k++) if (shot_frames[k] == f) shot = 1;
             if (pad_shot) { shot = 1; pad_shot = 0; shot_lite = 0; }
             if (autoplay && !cover_name && (f == 300 || f == 2250)) {
@@ -672,6 +771,7 @@ int main(void) {
             }
             if (shots_done >= 40) shot = 0;
             sj += snd_join();
+            if (trn_ready) p2 = train_dummy(&trn, cfg.tr_dummy, p2);   /* the training dummy stands in for the second pad */
             w2c_cvs2_cvs2_input(&inst, p1, p2, coin, 0);
             tg = now_tb();
             w2c_cvs2_cvs2_frame(&inst, 2 | shot);
@@ -679,7 +779,9 @@ int main(void) {
               /* a stage load that stalls: 30 game frames in a row over 100 ms; capture 5 s after it ends, once per 3000 frames */
               if (gm > 100.0) { slow_run++; if (slow_run >= 30 && f > auto_cool) { auto_cool = f + 3000; say("parada larga del juego (30 frames seguidos)"); } if (slow_run >= 30) auto_last = f; }
               else slow_run = 0; }
+            if (trn_ready) { uint64_t tt = now_tb(); trn_pre(&cfg); trn_pre_ms += ms_since(tt); trn_ms += ms_since(tt); }
             snd_kick();
+            if (trn_ready) { uint64_t tt = now_tb(); trn_frame(&cfg, 1); trn_ms += ms_since(tt); }
             tb = now_tb();
             rdx_build(MEM, &rf, (int)(f & 1));
             sb += ms_since(tb);
@@ -725,15 +827,16 @@ int main(void) {
             cur ^= 1;
             nflip++;
             if (dbg && f % 30 == 29) { char tk[48]; snprintf(tk, sizeof tk, "tick %u", f + 1); say(tk); }
-            if (f % 120 == 119 && !dbg) { sg = sb = sd = sw = wmax = ss = sj = 0; sn_ms = 0; t_loop = now_tb(); }
+            if (f % 120 == 119 && !dbg) { sg = sb = sd = sw = wmax = ss = sj = 0; sn_ms = 0; trn_ms = trn_box_ms = trn_pre_ms = trn_cmp_ms = trn_up_ms = 0; t_loop = now_tb(); }
             else if (f % 120 == 119) {
                 double el = ms_since(t_loop);
                 sayf("frames %u: %.1f fps | repetidos %u | juego %.2f ms | sonido %.2f (en su hilo, espera %.2f) | build %.2f | gpu-submit %.2f | espera flip %.2f (max %.1f)", f + 1,
                      120.0 * 1000.0 / el, repeats, sg / 120, sn_ms / 120, sj / 120, sb / 120, sd / 120, sw / 120, wmax);
+                sayf("entrenamiento: %.2f ms por frame (estado y cajas del modulo %.2f, capa de cajas %.2f, franja: dibujo %.2f + copia %.2f; lectura %d medidor %d cajas %d)", trn_ms / 120, trn_pre_ms / 120, trn_box_ms / 120, trn_cmp_ms / 120, trn_up_ms / 120, cfg.tr_read, cfg.tr_meter, cfg.tr_box);
                 sayf("audio: ring %u/%u, underruns %u, overruns %u, ajuste %+.3f", aw - ar, ARING, a_under, a_over, a_ratio_adj);
                 sayf("memoria wasm: %.1f MB, crecimientos rechazados %u", (double)inst.w2c_memory.size / 1048576.0, (unsigned)grow_fails);
                 { static uint64_t pr, pb; sayf("rom: %u lecturas, %.1f MB, %.1f ms (max %.1f ms)", (unsigned)(rom_reads - pr), (double)(rom_bytes - pb) / 1048576.0, rom_ms_acc, rom_ms_max); pr = rom_reads; pb = rom_bytes; rom_ms_acc = 0; rom_ms_max = 0; { static uint32_t pc, pr_, ps_; sayf("coro: +%u crear, +%u reiniciar, +%u switch; tex_fail %u", (unsigned)(tr_create - pc), (unsigned)(tr_restart - pr_), (unsigned)(tr_switch - ps_), (unsigned)tfail_acc); pc = tr_create; pr_ = tr_restart; ps_ = tr_switch; tfail_acc = 0; } if (sv_n) { sayf("guardado: %u escrituras, %.1f ms", (unsigned)sv_n, sv_ms); sv_n = 0; sv_ms = 0; } }
-                sg = sb = sd = sw = wmax = ss = sj = 0; sn_ms = 0; t_loop = now_tb();
+                sg = sb = sd = sw = wmax = ss = sj = 0; sn_ms = 0; trn_ms = trn_box_ms = trn_pre_ms = trn_cmp_ms = trn_up_ms = 0; t_loop = now_tb();
             }
             if (dbg && (f % 600 == 599 || f == 1 || f == 1000 || f == 1500)) {
                 say(rdx_summary(&rf, sb_, sizeof sb_));

@@ -557,6 +557,7 @@ static void prof_report(void) {
     free(rows);
 }
 static const RDX_HOST rdx_host = { rdx_alloc, rdx_flush, rdx_now };
+#include "lab.inc.c"
 int main(int argc, char** argv) {
     unsigned frames = argc > 2 ? (unsigned)atoi(argv[2]) : 100, f;
     const char* rompath = argc > 1 ? argv[1] : "arcade/SNKGD_SL.BIN";
@@ -573,6 +574,7 @@ int main(int argc, char** argv) {
         fprintf(stderr, "cvs2_init -> %d\n", (int)r);
         if (r != 0) return 2;
     }
+    if (getenv("CVS2_LAB")) return lab_main(argc, argv);
     if (getenv("CVS2_RDX")) {
         u32 lp = w2c_cvs2_malloc(&inst, 4 * L_WORDS);
         uint32_t lay[L_WORDS];

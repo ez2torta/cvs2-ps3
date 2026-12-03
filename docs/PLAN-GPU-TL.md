@@ -70,3 +70,16 @@ una lista de grupos a dibujar.
 - La profundidad del GPU y la de la CPU deben coincidir (decorados con modelos de GPU y sprites de CPU se ordenan por ella).
 - VRAM: mallas hasta 2048 vértices (72 KB) × cientos; 24 MB debería alcanzar (424 mallas en 79.000 frames de demo).
 - Las mallas dinámicas (vértices que el juego mueve) siguen en la CPU: la ganancia en un stage depende de cuánto sea estático.
+
+## Resultado en la consola (2026-12-02, releases 63 a 66, escenario de China, sesion 1v1 Kyo K contra Cammy C)
+
+- **Funciona y es mucho mas rapido.** Con el modelo 3D en el RSX el juego pasa de 10-12 ms por frame a 4,3-5,5 ms, con 6-7 ms de margen en la espera del
+  flip: 60 fps estables (con la lectura, el medidor y las cajas del entrenamiento activos). Las mallas ocupan unos 24 MB de VRAM (198-201 hechas, 0 fallidas).
+- **Unico error de dibujo encontrado: el culling de caras invertido.** Sin corregirlo faltaban todos los modelos de una sola cara (marco y retratos del
+  HUD, cartel amarillo y barandas del escenario) y salian rayas y placas estiradas. Con `cullflip.txt` (ahora automatico con el modo GPU,
+  `rdg_set_cull_flip(1)` en `app_ps3.c`) la imagen coincide con la referencia de x86.
+- **Como se comparo.** `CVS2_LAB_SESSION=1` en el arnes x86 (`lab.inc.c`) corre el mismo guion de la sesion y guarda la imagen propia del juego (CPU, sin GPU) en
+  los frames 60 y 120 despues del arranque; la app de la PS3, con `sesshot.txt` en USRDIR, saca sus capturas `shot_00060_*` y `shot_00120_*` en los mismos
+  frames; se recorta el cuadro 4:3 de la captura `disp` y se ponen lado a lado. La captura `soft` de la consola NO sirve de referencia con el modo GPU
+  (el dibujo por software no incluye los grupos de la GPU).
+- Queda: probar los demas escenarios del selector (0 a 10) en busca de errores en modelos translucidos o de profundidad (fase E del plan).
