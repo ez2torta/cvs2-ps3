@@ -1,5 +1,34 @@
 # Plan: buscar la causa de los stages sin texturas y del parón de ~20 s
 
+## Estado al 2026-12-03
+
+- **Causa más probable: H3 (memoria), con el mecanismo identificado en `docs/PLAN-OPTIM-PPU.md`, paso 0.** La caché de ROM
+  de `naomi_gd.c` guardaba hasta 192 MB dentro de la memoria wasm; en la PS3 llevaba 42 MB en el frame del parón, el heap
+  pedía `memory.grow`, no había memoria y fallaban los `malloc` de texturas. Arreglo (desde la v0.3): caché de 32 MB en
+  `wasm_host.c` y memoria wasm fija de 128 MB.
+- **Verificado en x86 (build 73, el mismo módulo que la PS3):** 300.000 frames de demo (~83 h de juego) con la memoria wasm
+  plana en 112 MB, 0 crecimientos rechazados y ningún aviso de memoria; en los frames del fallo (38.701 y 39.901) carga 81-82
+  texturas de 16 bits, como antes. Antes del arreglo, x86 pedía 124 MB en el mismo punto.
+- **Falta en la consola:** nadie ha dejado correr el demo hasta el frame 40.000 con el arreglo (el último log, del 29-11, llega
+  al 8.400 y con autoplay). Protocolo abajo; si sale bien, el bug queda cerrado.
+
+### Protocolo de prueba en la consola (~15 minutos, casi todo esperando)
+
+1. Instalar la build (v0.4-exp o posterior). En `USRDIR/` crear `debug.txt` (vacío) para las líneas `rdx` cada 600 frames.
+   Opciones → «Pasar solas las pantallas iniciales» **apagado** y sin sesión de entrenamiento activa.
+2. JUGAR y **no tocar el mando**: el juego queda en el demo, igual que la referencia de x86. Esperar ~13 minutos (frame
+   ~48.000; a 59,79 fps, 40.000 frames son 11 min).
+3. Bajar `/dev_hdd0/game/CVS2NAT01/USRDIR/cvs2_rsx.txt` por FTP y correr
+   `python3 tools/stage_check.py cvs2_rsx.txt`. Compara con `docs/data/stage_tex_ref_x86.csv` y marca: memoria que crece,
+   crecimientos rechazados, bloques lentos (el parón), avisos de memoria del juego y frames con el stage sin texturas.
+4. H1 de paso, por FTP (CRC de los dos tramos que lee la carga del stage; ver H1 abajo, la ruta es la del ROM que diga
+   `imagen:` en el log).
+5. Vistazo rápido opcional: ENTRENAMIENTO con escenario 0 (Japón, festival de linternas: probablemente Aomori, por las carrozas) y 4 (Inglaterra, calle del bus: probablemente London). No reproduce
+   la memoria llena de una sesión larga, pero confirma que el stage se dibuja.
+
+Si `stage_check.py` no marca nada: bug cerrado (H3). Si marca stage sin texturas **con** la memoria plana y sin rechazos:
+H3 queda descartada y siguen H1 (CRC) y H2.
+
 Estado al 2026-11-27 (fin de la sesión; la PS3 apagada). Todo lo de abajo son teorías y pruebas
 preparadas; nada se ha confirmado en la consola salvo lo marcado como **evidencia**.
 
