@@ -45,6 +45,8 @@ The game needs the **decrypted** image of the Naomi disc. The one we use is the 
 
 The CHD's internal SHA-1 (what `chdman info` shows) is `2c7969edc7ce9af1101d4803b47b321dc05503e8`. A zip's own hash depends on how it was packed: check the PIC inside it instead.
 
+**The easy way:** the [SNKGD_SL.BIN builder](https://ez2torta.github.io/cvs2-ps3/) does it in your browser: drop the CHD and the PIC (or the set's zip) and download the image. Nothing is uploaded; the page holds nothing of the game (its source is in `web/`).
+
 **How to get the `.BIN`** (Python 3, `pip install pycryptodome`; `tools/make_image.py` does it, using gibletto's `cvs2rom.py` and `chd.py`; `chdman` is not needed):
 
 ```sh

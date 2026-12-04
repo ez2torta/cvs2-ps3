@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CvS2 PS3 — SNKGD_SL.BIN builder</title>
+<style>
+  :root { color-scheme: dark; --bg:#14161b; --card:#1d2027; --line:#2e323c; --text:#e8e9ec; --dim:#9aa0ab; --ok:#5cc98a; --bad:#ef6b6b; --acc:#4f8df7; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .lang { float:right; } .lang button { background:none; border:1px solid var(--line); color:var(--dim); border-radius:6px; padding:2px 8px; cursor:pointer; }
+  .lang button[aria-pressed=true] { color:var(--text); border-color:var(--acc); }
+  p { color: var(--dim); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin:20px 0; }
+  #drop { border:2px dashed var(--line); border-radius:12px; padding:28px; text-align:center; cursor:pointer; }
+  #drop.over { border-color: var(--acc); background:#1f2633; }
+  ul { list-style:none; padding:0; margin:12px 0 0; } li { padding:6px 0; border-top:1px solid var(--line); display:flex; gap:10px; }
+  li .name { flex:1; overflow-wrap:anywhere; } .ok { color:var(--ok); } .bad { color:var(--bad); } .dim { color:var(--dim); }
+  a.main { display:inline-block; text-decoration:none; }
+  .main { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:12px 20px; font-size:1rem; cursor:pointer; }
+  .main:disabled { opacity:.4; cursor:default; }
+  progress { width:100%; height:14px; }
+  code { background:#0f1115; padding:1px 5px; border-radius:4px; font-size:.9em; overflow-wrap:anywhere; }
+  #err { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <div class="lang"><button data-l="en">EN</button> <button data-l="es">ES</button> <button data-l="pt">PT</button></div>
+  <h1 data-t="title"></h1>
+  <p data-t="intro"></p>
+  <p data-t="private"></p>
+
+  <div class="card">
+    <div id="drop" tabindex="0" role="button"><strong data-t="drop"></strong><br><span class="dim" data-t="drop2"></span></div>
+    <input id="pick" type="file" multiple hidden accept=".chd,.pic,.zip,.bin,.BIN">
+    <ul id="list"></ul>
+  </div>
+
+  <div class="card">
+    <button class="main" id="go" disabled data-t="build"></button>
+    <div id="prog" hidden><p id="stage"></p><progress id="bar" max="1" value="0"></progress></div>
+    <p id="err" hidden></p>
+    <div id="done" hidden>
+      <p class="ok" id="doneMsg"></p>
+      <p><a id="dl" class="main" download="SNKGD_SL.BIN" data-t="download"></a></p>
+      <p class="dim">SHA-1 <code id="sha"></code></p>
+      <p data-t="next"></p>
+    </div>
+  </div>
+
+  <details class="card"><summary data-t="ref"></summary>
+    <p>gdl-0007a.chd: 156,733,374 bytes, SHA-1 <code>96b7719b463f27b4b4386c1c802127d77c006b35</code> (chdman: <code>2c7969edc7ce9af1101d4803b47b321dc05503e8</code>)</p>
+    <p>317-5078-com.pic: 16,384 bytes, SHA-1 <code>0882d0e12ca4fb81dda2268cd12724a10278c220</code></p>
+    <p>SNKGD_SL.BIN: 159,383,552 bytes, SHA-1 <code>27186663ebae9e8c7206327ba012296b63c29568</code></p>
+  </details>
+</main>
+<script type="module">
+import { identify, fileSource } from "./rombuild.js";
+const T = {
+ en: { title:"SNKGD_SL.BIN builder", intro:"Makes the game image the PS3 app (CvS2 Naomi Arcade JP) needs, from your own MAME set: the disc's CHD (gdl-0007a.chd) and the board's PIC (317-5078-com.pic, alone or inside cvs2.zip / cvs2gd.zip / cvs2mf.zip).",
+   private:"Everything runs in your browser: your files are not uploaded anywhere, and this page holds nothing of the game.",
+   drop:"Drop the CHD and the PIC (or the set's zip) here", drop2:"or click to choose them", build:"Build SNKGD_SL.BIN", download:"Download SNKGD_SL.BIN (152 MB)",
+   read:"Reading the disc out of the CHD…", decrypt:"Decrypting (DES)…", check:"Checking the SHA-1…",
+   done:"Done: the image is correct.", already:"That file was already the decrypted image: it is correct as it is.",
+   next:"Copy it to the PS3 with FTP in binary mode, named exactly SNKGD_SL.BIN, to /dev_hdd0/game/CVS2NAT01/USRDIR/ (or /dev_hdd0/tmp/, or the root of a USB drive).", ref:"Reference sizes and hashes",
+   k:{ chd:"Disc CHD (GDL-0007A): correct", chd_us:"This is GDL-0008 (the US disc): the app needs GDL-0007A", chd_other:"A CHD, but not the known gdl-0007a.chd: will try", pic:"PIC: correct", pic_other:"A 16 KB file, but not the known PIC", zip_pic:"Zip with the PIC", zip_nopic:"Zip without 317-5078-com.pic", zip_chd:"Zip with a CHD inside: unzip it first and drop the .chd", bin:"An SNKGD_SL.BIN: will be checked (and decrypted if needed)", unknown:"Not recognised" },
+   e:{ no_chd:"Missing the disc: gdl-0007a.chd.", zip_chd:"The CHD is inside a zip: unzip it and drop the .chd itself.", chd_us:"That is the US disc (GDL-0008). This app needs the Japanese GDL-0007A (MAME's cvs2mf set).", no_pic:"Missing the PIC: 317-5078-com.pic (or the set's zip that has it).", zip_nopic:"The zip does not have 317-5078-com.pic: use cvs2.zip, cvs2gd.zip or cvs2mf.zip.", wrong_pic:"The result is wrong: the PIC is not 317-5078-com.pic.", bad_result:"The result's SHA-1 is not the expected one", disc_unknown:"The CHD's SNKGD_SL.BIN is not the GDL-0007A one", not_chd:"Not a CHD file.", chd_version:"Only CHD v5 is read (re-create it with a recent chdman)", chd_codec:"This CHD uses a compression this page does not read", chd_parent:"CHDs with a parent are not supported.", chd_not_gd:"That CHD is not a GD-ROM.", chd_no_file:"The disc does not have", chd_bad:"The CHD is damaged", zip_bad:"The zip is damaged.", internal:"Unexpected error" } },
+ es: { title:"Generador de SNKGD_SL.BIN", intro:"Crea la imagen del juego que necesita la app de PS3 (CvS2 Naomi Arcade JP) a partir de tu propio set de MAME: el CHD del disco (gdl-0007a.chd) y el PIC de la placa (317-5078-com.pic, suelto o dentro de cvs2.zip / cvs2gd.zip / cvs2mf.zip).",
+   private:"Todo ocurre en tu navegador: tus archivos no se suben a ninguna parte y esta página no contiene nada del juego.",
+   drop:"Suelta aquí el CHD y el PIC (o el zip del set)", drop2:"o haz clic para elegirlos", build:"Generar SNKGD_SL.BIN", download:"Descargar SNKGD_SL.BIN (152 MB)",
+   read:"Leyendo el disco del CHD…", decrypt:"Descifrando (DES)…", check:"Comprobando el SHA-1…",
+   done:"Listo: la imagen es correcta.", already:"Ese archivo ya era la imagen descifrada: está correcta tal cual.",
+   next:"Cópiala a la PS3 por FTP en modo binario, con el nombre exacto SNKGD_SL.BIN, a /dev_hdd0/game/CVS2NAT01/USRDIR/ (o /dev_hdd0/tmp/, o la raíz de un USB).", ref:"Tamaños y hashes de referencia",
+   k:{ chd:"CHD del disco (GDL-0007A): correcto", chd_us:"Es el GDL-0008 (disco de EE. UU.): la app necesita el GDL-0007A", chd_other:"Un CHD, pero no el gdl-0007a.chd conocido: se intentará", pic:"PIC: correcto", pic_other:"Un archivo de 16 KB, pero no el PIC conocido", zip_pic:"Zip con el PIC", zip_nopic:"Zip sin 317-5078-com.pic", zip_chd:"Zip con un CHD dentro: descomprímelo y suelta el .chd", bin:"Un SNKGD_SL.BIN: se comprobará (y descifrará si hace falta)", unknown:"No reconocido" },
+   e:{ no_chd:"Falta el disco: gdl-0007a.chd.", zip_chd:"El CHD está dentro de un zip: descomprímelo y suelta el .chd.", chd_us:"Ese es el disco de EE. UU. (GDL-0008). La app necesita el japonés GDL-0007A (set cvs2mf de MAME).", no_pic:"Falta el PIC: 317-5078-com.pic (o el zip del set que lo trae).", zip_nopic:"El zip no trae 317-5078-com.pic: usa cvs2.zip, cvs2gd.zip o cvs2mf.zip.", wrong_pic:"El resultado no es correcto: el PIC no es el 317-5078-com.pic.", bad_result:"El SHA-1 del resultado no es el esperado", disc_unknown:"El SNKGD_SL.BIN del CHD no es el del GDL-0007A", not_chd:"No es un archivo CHD.", chd_version:"Solo se leen CHD v5 (recréalo con un chdman reciente)", chd_codec:"Este CHD usa una compresión que esta página no lee", chd_parent:"No se admiten CHD con padre.", chd_not_gd:"Ese CHD no es un GD-ROM.", chd_no_file:"El disco no trae", chd_bad:"El CHD está dañado", zip_bad:"El zip está dañado.", internal:"Error inesperado" } },
+ pt: { title:"Gerador de SNKGD_SL.BIN", intro:"Cria a imagem do jogo que o app de PS3 (CvS2 Naomi Arcade JP) precisa a partir do seu próprio set do MAME: o CHD do disco (gdl-0007a.chd) e o PIC da placa (317-5078-com.pic, solto ou dentro de cvs2.zip / cvs2gd.zip / cvs2mf.zip).",
+   private:"Tudo acontece no seu navegador: seus arquivos não são enviados a lugar nenhum e esta página não contém nada do jogo.",
+   drop:"Solte aqui o CHD e o PIC (ou o zip do set)", drop2:"ou clique para escolhê-los", build:"Gerar SNKGD_SL.BIN", download:"Baixar SNKGD_SL.BIN (152 MB)",
+   read:"Lendo o disco do CHD…", decrypt:"Descriptografando (DES)…", check:"Verificando o SHA-1…",
+   done:"Pronto: a imagem está correta.", already:"Esse arquivo já era a imagem descriptografada: está correta como está.",
+   next:"Copie para o PS3 por FTP em modo binário, com o nome exato SNKGD_SL.BIN, em /dev_hdd0/game/CVS2NAT01/USRDIR/ (ou /dev_hdd0/tmp/, ou a raiz de um pendrive).", ref:"Tamanhos e hashes de referência",
+   k:{ chd:"CHD do disco (GDL-0007A): correto", chd_us:"É o GDL-0008 (disco dos EUA): o app precisa do GDL-0007A", chd_other:"Um CHD, mas não o gdl-0007a.chd conhecido: vou tentar", pic:"PIC: correto", pic_other:"Um arquivo de 16 KB, mas não o PIC conhecido", zip_pic:"Zip com o PIC", zip_nopic:"Zip sem 317-5078-com.pic", zip_chd:"Zip com um CHD dentro: descompacte e solte o .chd", bin:"Um SNKGD_SL.BIN: será verificado (e descriptografado se preciso)", unknown:"Não reconhecido" },
+   e:{ no_chd:"Falta o disco: gdl-0007a.chd.", zip_chd:"O CHD está dentro de um zip: descompacte e solte o .chd.", chd_us:"Esse é o disco dos EUA (GDL-0008). O app precisa do japonês GDL-0007A (set cvs2mf do MAME).", no_pic:"Falta o PIC: 317-5078-com.pic (ou o zip do set que o tem).", zip_nopic:"O zip não tem 317-5078-com.pic: use cvs2.zip, cvs2gd.zip ou cvs2mf.zip.", wrong_pic:"O resultado está errado: o PIC não é o 317-5078-com.pic.", bad_result:"O SHA-1 do resultado não é o esperado", disc_unknown:"O SNKGD_SL.BIN do CHD não é o do GDL-0007A", not_chd:"Não é um arquivo CHD.", chd_version:"Só CHD v5 é lido (recrie com um chdman recente)", chd_codec:"Este CHD usa uma compressão que esta página não lê", chd_parent:"CHDs com pai não são suportados.", chd_not_gd:"Esse CHD não é um GD-ROM.", chd_no_file:"O disco não tem", chd_bad:"O CHD está danificado", zip_bad:"O zip está danificado.", internal:"Erro inesperado" } },
+};
+let lang = (localStorage.getItem("lang") || navigator.language || "en").slice(0, 2); if (!T[lang]) lang = "en";
+const $ = (id) => document.getElementById(id);
+let files = [], kinds = [], url = null;
+function paint() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = T[lang][el.dataset.t]; });
+  document.querySelectorAll(".lang button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.l === lang));
+  $("list").innerHTML = "";
+  files.forEach((f, i) => {
+    const k = kinds[i], good = ["chd", "pic", "zip_pic", "bin"].includes(k), li = document.createElement("li");
+    li.innerHTML = `<span class="name"></span><span class="${good ? "ok" : k === "chd_other" ? "dim" : "bad"}"></span>`;
+    li.children[0].textContent = f.name; li.children[1].textContent = k ? T[lang].k[k] : "…";
+    $("list").append(li);
+  });
+  const has = (...k) => kinds.some((x) => k.includes(x));
+  $("go").disabled = !(has("bin") || (has("chd", "chd_other") && has("pic", "zip_pic", "pic_other")));
+}
+document.querySelectorAll(".lang button").forEach((b) => b.onclick = () => { lang = b.dataset.l; localStorage.setItem("lang", lang); paint(); });
+async function add(list) {
+  for (const f of list) if (!files.some((g) => g.name === f.name && g.size === f.size)) files.push(f);
+  kinds = await Promise.all(files.map((f) => identify(fileSource(f)).then((r) => r.kind).catch(() => "unknown")));
+  paint();
+}
+const drop = $("drop");
+drop.onclick = () => $("pick").click(); drop.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") $("pick").click(); };
+$("pick").onchange = (e) => add(e.target.files);
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); add(e.dataTransfer.files); };
+$("go").onclick = () => {
+  $("go").disabled = true; $("err").hidden = true; $("done").hidden = true; $("prog").hidden = false;
+  if (url) { URL.revokeObjectURL(url); url = null; }
+  const w = new Worker("./worker.js", { type: "module" });
+  w.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === "progress") { $("stage").textContent = T[lang][m.stage]; $("bar").value = m.f; return; }
+    w.terminate(); $("prog").hidden = true; $("go").disabled = false;
+    if (m.type === "error") { const msg = T[lang].e[m.code] || T[lang].e.internal; $("err").textContent = m.arg && !msg.endsWith(".") ? `${msg}: ${m.arg}` : msg; $("err").hidden = false; return; }
+    url = URL.createObjectURL(new Blob([m.image], { type: "application/octet-stream" }));
+    $("dl").href = url; $("sha").textContent = m.sha1;
+    $("doneMsg").textContent = T[lang][m.already ? "already" : "done"]; $("done").hidden = false;
+  };
+  w.postMessage({ files });
+};
+paint();
+</script>
+</body>
+</html>
