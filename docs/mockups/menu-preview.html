@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>CvS2 PS3 — maqueta del menú nuevo</title>
+<!-- Maqueta del menú propuesto en docs/ESTUDIO-USABILIDAD-MENU.md y docs/PLAN-MENU-I18N.md.
+     No es el código de la consola: es para revisar estructura, textos y tamaños antes de programar.
+     Teclado = mando: flechas, Enter = ✕, Esc o Retroceso = ○, T = △, Q = □, S = START.
+     Parámetros: ?screen=home&lang=es&out=720p&shot=1 (shot oculta la barra, para capturas). -->
+<style>
+@font-face { font-family: "CvsFont"; src: local("Noto Sans Bold"), local("NotoSans-Bold"),
+  url("file:///DATA/AppData/nextcloud/var/www/html/core/fonts/NotoSans-Bold.ttf"); font-weight: 700; }
+:root { --gold: #ffd65a; --text: #f0f0f5; --dim: #969bb0; --green: #6edc82; --red: #eb5a5a; --panel: rgba(10, 14, 30, .78); --sel: rgba(255, 214, 90, .16); }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #111; color: var(--text); font-family: "CvsFont", "Noto Sans", sans-serif; font-weight: 700; }
+#bar { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; padding: 10px 14px; background: #1c1f2b; font: 600 13px system-ui, sans-serif; }
+#bar label { display: flex; gap: 6px; align-items: center; color: #c8cbe0; }
+#bar select, #bar button { font: inherit; background: #2a2e40; color: #fff; border: 1px solid #44496a; border-radius: 4px; padding: 3px 8px; }
+#bar .keys { color: #8a8fa8; font-weight: 500; }
+#view { display: flex; justify-content: center; align-items: flex-start; padding: 16px; }
+body.shot #bar { display: none; } body.shot #view { padding: 0; }
+#tv { position: relative; overflow: hidden; background: #000; }
+#stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; height: 720px; overflow: hidden; }
+/* 480i: líneas alternas, para recordar que el texto fino parpadea */
+#tv.interlaced::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 1px, rgba(0,0,0,.28) 1px 2px); }
+#safe { position: absolute; inset: 36px 64px; border: 3px dashed rgba(255, 80, 80, .7); pointer-events: none; display: none; z-index: 50; }
+#tv.showsafe #safe { display: block; }
+
+/* fondo */
+.bg { position: absolute; inset: 0; background: radial-gradient(ellipse at 30% 20%, #2b3570 0%, #121633 55%, #070914 100%); }
+.bg.cover::before { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, rgba(255,255,255,.035) 0 22px, rgba(255,255,255,0) 22px 44px); }
+.bg.game { background: linear-gradient(180deg, #4a2b1d 0%, #7a4b2a 40%, #2a1a12 41%, #3b261a 100%); }
+.bg.game::after { content: attr(data-l); position: absolute; left: 684px; top: 560px; font-size: 20px; color: rgba(255,255,255,.3); }
+.dim { position: absolute; inset: 0; background: rgba(4, 6, 16, .62); }
+
+/* piezas comunes */
+.head { position: absolute; left: 64px; right: 64px; top: 36px; height: 84px; border-bottom: 3px solid var(--gold); }
+.head h1 { margin: 0; font-size: 46px; line-height: 56px; }
+.head .sub { font-size: 26px; color: var(--gold); line-height: 28px; }
+.chips { position: absolute; right: 0; top: 8px; display: flex; gap: 10px; }
+.chip { font-size: 22px; padding: 4px 12px; border-radius: 18px; background: rgba(0,0,0,.45); border: 3px solid rgba(255,255,255,.15); white-space: nowrap; }
+.chip.ok { color: var(--green); border-color: rgba(110,220,130,.5); } .chip.bad { color: var(--red); border-color: rgba(235,90,90,.5); }
+.foot { position: absolute; left: 64px; right: 64px; bottom: 36px; height: 44px; display: flex; gap: 30px; align-items: center; justify-content: center; font-size: 24px; color: var(--dim); border-top: 3px solid rgba(255,255,255,.12); }
+.btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: #0c0f1e; border: 3px solid #3a3f5a; font-size: 20px; margin-right: 8px; vertical-align: middle; line-height: 1; }
+.btn.x { color: #7fa8ff; } .btn.o { color: #ff6b6b; } .btn.t { color: #5fe0a8; } .btn.q { color: #ff8fd0; }
+.btn.wide { width: auto; border-radius: 17px; padding: 0 10px; font-size: 17px; color: #fff; }
+.main { position: absolute; left: 64px; top: 136px; bottom: 92px; }
+.w169 .main { right: 424px; } .w43 .main { right: 64px; }
+.help { position: absolute; font-size: 24px; line-height: 32px; color: var(--dim); }
+.w169 .help { right: 64px; top: 136px; width: 340px; bottom: 92px; background: var(--panel); border: 3px solid rgba(255,255,255,.1); border-radius: 10px; padding: 18px 20px; }
+.w43 .help { left: 64px; right: 64px; bottom: 86px; height: 40px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 22px; }
+.w43 .help .more { display: none; }
+.help b { color: var(--text); display: block; font-size: 26px; margin-bottom: 8px; }
+.legend { margin-top: 14px; display: grid; grid-template-columns: 28px 1fr; gap: 8px 10px; align-items: center; font-size: 22px; }
+.sw { width: 26px; height: 26px; border-radius: 4px; }
+.row { position: relative; display: flex; align-items: center; height: 46px; padding: 0 18px; margin-bottom: 6px; background: var(--panel); border: 3px solid transparent; border-radius: 8px; font-size: 26px; }
+.row.on { background: linear-gradient(90deg, rgba(255,214,90,.22), rgba(255,214,90,.08)); border-color: var(--gold); color: var(--gold); }
+.row .val { margin-left: auto; color: var(--dim); display: flex; align-items: center; gap: 10px; }
+.row.on .val { color: var(--gold); }
+.row .val .arr { opacity: 0; font-size: 20px; } .row.on .val .arr { opacity: 1; }
+.re { font-size: 22px; color: #ffae5a; margin-left: 10px; }
+.row.big { height: 64px; font-size: 34px; justify-content: center; background: rgba(255,214,90,.1); }
+.row.big.on { background: var(--gold); color: #1a1530; }
+.sep { height: 10px; }
+
+/* inicio: tarjetas */
+.home .tiles { position: absolute; left: 64px; right: 64px; top: 136px; bottom: 92px; display: grid; gap: 14px; }
+.w169 .home .tiles { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr 1fr 58px; }
+.w43 .home .tiles { grid-template-columns: 1fr 1fr; grid-template-rows: 1.2fr 1fr 1fr; }
+.tile { position: relative; display: flex; flex-direction: column; border-radius: 14px; background: var(--panel); border: 3px solid rgba(255,255,255,.1); padding: 14px 22px; overflow: hidden; }
+.tile h2 { margin: 0; font-size: 36px; line-height: 44px; } .tile p { margin: 2px 0 0; font-size: 24px; color: var(--dim); line-height: 30px; }
+.status { position: absolute; left: 64px; bottom: 40px; display: flex; gap: 10px; z-index: 2; }
+.status .chip { font-size: 20px; padding: 2px 10px; }
+.home-foot .foot { justify-content: flex-end; }
+.tile.on { border-color: var(--gold); background: linear-gradient(160deg, rgba(255,214,90,.25), rgba(10,14,30,.85) 70%); } .tile.on h2 { color: var(--gold); }
+.tile .ic { position: absolute; right: 18px; bottom: 10px; font-size: 64px; opacity: .25; }
+.w169 .tile.play { grid-row: 1 / 4; } .w43 .tile.play { grid-column: 1 / 3; }
+.tile.exit { align-items: center; justify-content: center; padding: 0; } .tile.exit h2 { font-size: 28px; }
+.w169 .tile.exit { grid-column: 1 / 3; }
+.coverph { flex: 1; margin-top: 14px; border-radius: 8px; border: 3px dashed rgba(255,255,255,.2); display: flex; align-items: center; justify-content: center; text-align: center; font-size: 22px; color: rgba(255,255,255,.45); padding: 10px; }
+.w43 .tile.play .coverph { display: none; }
+.w43 .tile .ic { display: none; }
+.w43 .bg.game::after { display: none; }
+
+/* entrenamiento */
+.card { display: flex; gap: 16px; margin-bottom: 10px; }
+.portrait { flex: none; width: 118px; height: 152px; border-radius: 8px; display: flex; align-items: flex-end; justify-content: center; font-size: 46px; padding-bottom: 6px; border: 3px solid rgba(255,255,255,.15); text-shadow: 0 3px 6px #000; }
+.card .rows { flex: 1; }
+.card .rows .row { height: 46px; margin-bottom: 6px; }
+.pl { font-size: 20px; color: var(--dim); margin: 0 0 4px 2px; }
+.thumb { width: 92px; height: 34px; border-radius: 4px; margin-left: 12px; background: linear-gradient(180deg, #8a2b22, #3a1410); border: 2px solid rgba(255,255,255,.25); }
+.gr { display: inline-block; min-width: 34px; text-align: center; border-radius: 6px; padding: 0 8px; color: #111; font-size: 22px; line-height: 30px; }
+
+/* entrenamiento compacto: todo cabe entre la cabecera y el pie (492 px lógicos) */
+.tr .row { height: 42px; font-size: 24px; margin-bottom: 5px; }
+.tr .card { margin-bottom: 8px; gap: 12px; }
+.tr .card .rows .row { height: 38px; margin-bottom: 4px; }
+.tr .portrait { width: 96px; height: 122px; position: relative; font-size: 40px; }
+.tr .portrait .who { position: absolute; top: 4px; left: 0; right: 0; text-align: center; font-size: 18px; color: #fff; }
+.tr .row.big { height: 54px; font-size: 30px; }
+.tr .sep { height: 4px; }
+/* 480 líneas (480p 16:9, 480p 4:3, 480i): letra de las filas a 27 px lógicos (18 px reales) y cabecera de una línea */
+.lo .head { height: 64px; } .lo .head h1 { font-size: 40px; line-height: 50px; } .lo .head .sub { display: none; }
+.lo .main, .lo .pause, .lo.w169 .help, .lo .pad { top: 112px; }
+.lo .home .tiles, .lo .grid { top: 112px; }
+.lo .row { font-size: 27px; height: 42px; margin-bottom: 4px; }
+.lo .tr .card .rows .row { height: 40px; }
+.lo .tr .portrait { height: 128px; }
+.lo .foot { font-size: 26px; }
+.lo .tile p { font-size: 25px; }
+/* 4:3: la ayuda en una línea propia abajo (en la pausa no cabe: se ve al cambiar de fila en 16:9) */
+.w43 .main { bottom: 130px; }
+.w43 .pause { bottom: 92px; } .w43 .pause ~ .help { display: none; }
+.w43 .help { font-size: 24px; bottom: 88px; }
+/* cuadrícula de retratos */
+.grid { position: absolute; left: 64px; right: 64px; top: 136px; bottom: 150px; display: grid; gap: 8px; }
+.w169 .grid { grid-template-columns: repeat(12, 1fr); } .w43 .grid { grid-template-columns: repeat(8, 1fr); }
+.cell { position: relative; border-radius: 6px; border: 3px solid rgba(255,255,255,.12); display: flex; align-items: flex-end; justify-content: center; font-size: 17px; line-height: 20px; text-align: center; text-shadow: 0 2px 4px #000; padding: 0 2px 4px; overflow: hidden; }
+.cell.on { border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold); z-index: 2; }
+.cell.taken::after { content: attr(data-p); position: absolute; top: 2px; right: 4px; font-size: 16px; color: var(--gold); }
+.pick { position: absolute; left: 64px; right: 64px; bottom: 92px; height: 50px; display: flex; align-items: center; gap: 20px; font-size: 34px; }
+.pick .note { font-size: 20px; color: var(--dim); margin-left: auto; }
+/* menú del juego */
+.pause { position: absolute; left: 64px; top: 136px; bottom: 92px; width: 600px; }
+.w43 .pause { width: auto; right: 64px; }
+.pause .row { height: 40px; font-size: 25px; margin-bottom: 4px; }
+.pause .row.big { height: 52px; font-size: 30px; }
+.tag { position: absolute; right: 64px; top: 46px; font-size: 22px; color: var(--gold); border: 3px solid var(--gold); border-radius: 18px; padding: 2px 14px; }
+/* controles */
+.pad { position: absolute; }
+.w169 .pad { right: 64px; top: 136px; width: 340px; }
+.w43 .pad { display: none; }
+.padsvg text { font-family: "CvsFont", sans-serif; font-weight: 700; }
+.pad .t { font-size: 22px; color: var(--dim); margin-top: 6px; text-align: center; }
+/* diálogo */
+.modal { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 760px; max-width: calc(100% - 128px); background: #181c38; border: 3px solid var(--gold); border-radius: 12px; padding: 26px 30px; }
+.modal h2 { margin: 0 0 10px; font-size: 34px; } .modal p { font-size: 24px; color: var(--dim); margin: 0 0 18px; line-height: 32px; }
+.modal ul { margin: 0 0 18px; padding-left: 26px; font-size: 24px; line-height: 34px; }
+.modal .row { margin-bottom: 8px; }
+/* teclado */
+.field { height: 70px; border: 3px solid var(--gold); border-radius: 8px; background: var(--panel); font-size: 40px; line-height: 62px; padding: 0 20px; margin-bottom: 20px; }
+.keys { display: grid; grid-template-columns: repeat(13, 1fr); gap: 8px; }
+.key { height: 58px; border-radius: 6px; background: var(--panel); border: 3px solid transparent; display: flex; align-items: center; justify-content: center; font-size: 28px; }
+.key.on { border-color: var(--gold); color: var(--gold); background: var(--sel); }
+.key.space { grid-column: span 13; font-size: 24px; }
+.cut { outline: 3px solid #ff3b3b; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <label>Pantalla <select id="selScreen"></select></label>
+  <label>Idioma <select id="selLang"><option value="es">Español</option><option value="en">English</option><option value="pt">Português</option></select></label>
+  <label>Salida <select id="selOut"><option value="1080p">1080p 16:9</option><option value="720p" selected>720p 16:9</option><option value="480p169">480p 16:9</option><option value="480p43">480p 4:3</option><option value="480i">480i 4:3</option></select></label>
+  <label><input type="checkbox" id="chkSafe"> zona segura de TV</label>
+  <label><input type="checkbox" id="chkFit" checked> ajustar a la ventana</label>
+  <span class="keys">Mando: flechas · Enter ✕ · Esc ○ · T △ · Q □ · S START</span>
+</div>
+<div id="view"><div id="tv"><div id="stage"></div><div id="safe"></div></div></div>
+<script>
+"use strict";
+// ---------------- datos del juego (nombres propios: no se traducen) ----------------
+const CH = ["Ryu","Ken","Chun-Li","Guile","Zangief","Dhalsim","E. Honda","Blanka","Vega","Sagat","M. Bison","Sakura","Cammy","Akuma","Morrigan","Evil Ryu",
+  "Kyo","Iori","Terry","Ryo","Mai","Kim","Geese","Yamazaki","Raiden","Rugal","Vice","Benimaru","Yuri","King","Nakoruru","Orochi Iori",
+  "Balrog","Dan","Joe","Eagle","Maki","Kyosuke","Athena","Chang","Todoh","Rock","Hibiki","Haohmaru","Yun","Shin Gouki","God Rugal","Rolento"];
+const PICK = CH.map((n, i) => i).filter(i => i !== 45 && i !== 46);   // los jefes quedan fuera, como hoy
+const GROOVES = [["C","#ff6b6b"],["A","#ffb04a"],["P","#ffe066"],["S","#6ad0ff"],["N","#7f8cff"],["K","#c77dff"]];
+// ---------------- textos (es / en / pt) ----------------
+const T = {
+ es: { title:"Capcom vs. SNK 2", sub:"Millionaire Fighting 2001 · Naomi (arcade) · versión japonesa", rom:"ROM verificada", pad:"mando",
+  arcade:"Arcade", play:"JUGAR", play_d:"Arcade contra la máquina", train:"ENTRENAMIENTO", train_d:"Pelea 1v1 con medidor de frames, cajas de golpe y trucos",
+  ctrl:"CONTROLES", ctrl_d:"1P: {p1} · 2P: {p2}", opts:"OPCIONES", opts_d:"Pantalla, idioma, avanzadas, créditos", exit:"Salir del juego",
+  cover:"Aquí va una captura de tu juego (se toma sola la primera vez)",
+  tr_title:"Entrenamiento", tr_sub:"Elige la pelea y pulsa EMPEZAR", p1:"Jugador 1", p2:"Jugador 2", ch:"Personaje", groove:"Groove", ratio:"Ratio",
+  stage:"Escenario", rival:"Rival", start:"EMPEZAR", view:"Ajustes de la vista...",
+  dummy:["Lo juega el mando 2","Quieto","Guarda de pie","Guarda agachado"],
+  stages:["Japón: festival de linternas","China: salón rojo","Desierto: dunas","Países Bajos: molinos","Inglaterra: calle del bus","Glaciar","EE. UU.: ciudad al atardecer","Osaka: ring","Techo bajo la lluvia","Ciudad en llamas","Entrenamiento: cuadrícula"],
+  h_ch:"✕ abre la cuadrícula de retratos. ◄ ► cambia de uno en uno.", h_gr:"El estilo de barra y de defensa. C, A y P son de Capcom; S, N y K, de SNK.",
+  h_ratio:"Más ratio = más vida y más daño por golpe. 1 es el más débil y 4 el más resistente.", h_stage:"◄ ► cambia el escenario. ✕ abre la lista con miniaturas.",
+  h_rival:"Qué hace el jugador 2. Con 'Lo juega el mando 2' lo controla otra persona.", h_start:"El juego arranca solo hasta la pelea elegida. Tarda unos segundos.",
+  h_view:"Lo que se ve encima de la pelea: estado, medidor, cajas y datos. También los trucos.",
+  pk_title:"Elige personaje", pk_sub:"Jugador {n}", pk_note:"Retratos sacados de tu propio juego",
+  v_title:"Ajustes de la vista", v_sub:"Se aplican al momento, también durante la pelea", read:"Estado y ventaja (texto arriba)", meter:"Medidor de frames", boxes:"Cajas de golpe", stats:"Tabla de datos",
+  life:"Vida infinita", superb:"Barra de super llena", clock:"Reloj detenido", back:"Atrás",
+  h_read:"Arriba de la pantalla: qué hace cada jugador, los frames de arranque, activos y recuperación, y la ventaja tras cada golpe.",
+  h_meter:"Una tira de cajitas, un color por frame:", h_boxes:"Las zonas de cada personaje:", h_stats:"Vida, aturdimiento, guardia y combo de cada jugador.",
+  h_cheat:"Trucos: solo en el entrenamiento.", cheats:"Trucos...", h_cheats:"Vida infinita, barra de super llena y reloj detenido.", life_s:"vida", super_s:"super", clock_s:"reloj",
+  lg_meter:[["#6edc82","arranque"],["#eb5a5a","activo"],["#5a8cff","recuperación"],["#ffd65a","golpeado"],["#ff9a3c","en guardia"]],
+  lg_boxes:[["#5a8cff","cuerpo: donde te pegan"],["#eb5a5a","golpe: lo que pega"],["#6edc82","empuje"]],
+  pz_tag:"PAUSA · ENTRENAMIENTO", pa_tag:"PAUSA · ARCADE", cont:"CONTINUAR", change:"Cambiar personajes o escenario...", ctrls:"Controles...", optsm:"Opciones...",
+  to_arcade:"Volver al arcade", to_train:"Entrenamiento...", quit:"Salir del juego", restarts:"↻ reinicia",
+  h_cont:"Vuelve a la pelea. También con START o ○.", h_change:"Abre la pantalla de entrenamiento. Al empezar se reinicia el juego.",
+  h_to_arcade:"Termina el entrenamiento y reinicia el juego en arcade.", h_quit:"Pide confirmación.",
+  c_title:"Controles", c_sub:"Cada jugador tiene su perfil y su mando", edit:"✕ edita el perfil y los botones",
+  h_c:"◄ ► cambia el perfil de este jugador. ✕ abre el editor: sticks, zona muerta, botones y atajos.", padok:"conectado", padno:"no conectado",
+  o_title:"Opciones", o_sub:"Lo marcado con ↻ reinicia el juego si estás jugando", lang:"Idioma", lang_auto:"Automático ({l})",
+  frame:"Marco lateral", frames:["Apagado","Predeterminado","Personalizado (marco.png)"], image:"Imagen del juego", images:["4:3 (original)","Estirada"],
+  res2:"Resolución 2x", autos:"Pasar solas las pantallas iniciales", adv:"Opciones avanzadas...", cred:"Créditos", reset:"Restaurar valores de fábrica", yes:"Sí", no:"No",
+  h_lang:"El idioma del menú. Automático usa el de la consola.", h_frame:"Arte en las barras de los lados. Personalizado usa marco.png de la carpeta del juego.",
+  h_image:"4:3 como en la máquina, o estirada para llenar la pantalla.", h_res2:"Bordes más lisos en 720p y 1080p. Pide más a la consola.",
+  h_autos:"Pulsa START sola hasta el Ratio Match. La primera vez captura las portadas (el juego se congela unos segundos).",
+  h_reset:"Vuelve a los perfiles, mandos y opciones de fábrica. Tus perfiles guardados se quedan. Pide confirmación.",
+  d_title:"Estos cambios reinician el juego", d_text:"Para aplicarlos, el juego se cierra y vuelve a arrancar. La pelea actual se pierde.",
+  apply:"Aplicar y reiniciar", undo:"Deshacer los cambios", stay:"Seguir en el menú",
+  k_title:"Nombre del perfil", k_sub:"Para guardarlo y usarlo otras veces",
+  space:"espacio", f_ok:"elegir", f_back:"atrás", f_change:"cambiar", f_play:"jugar", f_cont:"continuar", f_cancel:"cancelar", f_write:"escribir", f_del:"borrar", f_save:"guardar" },
+ en: { title:"Capcom vs. SNK 2", sub:"Millionaire Fighting 2001 · Naomi (arcade) · Japanese version", rom:"ROM verified", pad:"pad",
+  arcade:"Arcade", play:"PLAY", play_d:"Arcade against the CPU", train:"TRAINING", train_d:"1v1 fight with frame meter, hitboxes and cheats",
+  ctrl:"CONTROLS", ctrl_d:"1P: {p1} · 2P: {p2}", opts:"OPTIONS", opts_d:"Display, language, advanced, credits", exit:"Quit game",
+  cover:"A screenshot of your game goes here (taken the first time)",
+  tr_title:"Training", tr_sub:"Set up the fight and press BEGIN", p1:"Player 1", p2:"Player 2", ch:"Character", groove:"Groove", ratio:"Ratio",
+  stage:"Stage", rival:"Opponent", start:"BEGIN", view:"Display settings...",
+  dummy:["Played by pad 2","Stand still","Block standing","Block crouching"],
+  stages:["Japan: lantern festival","China: red hall","Desert: dunes","Netherlands: windmills","England: bus street","Glacier","USA: city at dusk","Osaka: ring","Rooftop in the rain","Burning city","Training: grid"],
+  h_ch:"✕ opens the portrait grid. ◄ ► steps one by one.", h_gr:"The super bar and defence style. C, A and P are Capcom; S, N and K are SNK.",
+  h_ratio:"Higher ratio = more life and more damage per hit. 1 is the weakest, 4 the toughest.", h_stage:"◄ ► changes the stage. ✕ opens the list with thumbnails.",
+  h_rival:"What player 2 does. With 'Played by pad 2' another person controls it.", h_start:"The game runs by itself to the chosen fight. It takes a few seconds.",
+  h_view:"What shows over the fight: state, meter, boxes and data. Also the cheats.",
+  pk_title:"Choose a character", pk_sub:"Player {n}", pk_note:"Portraits taken from your own game",
+  v_title:"Display settings", v_sub:"Applied at once, also during the fight", read:"State and advantage (text on top)", meter:"Frame meter", boxes:"Hitboxes", stats:"Data table",
+  life:"Infinite life", superb:"Full super bar", clock:"Frozen clock", back:"Back",
+  h_read:"At the top: what each player is doing, startup, active and recovery frames, and the advantage after each hit.",
+  h_meter:"A strip of small boxes, one colour per frame:", h_boxes:"Each character's areas:", h_stats:"Life, stun, guard and combo of each player.",
+  h_cheat:"Cheats: training only.", cheats:"Cheats...", h_cheats:"Infinite life, full super bar and frozen clock.", life_s:"life", super_s:"super", clock_s:"clock",
+  lg_meter:[["#6edc82","startup"],["#eb5a5a","active"],["#5a8cff","recovery"],["#ffd65a","hit"],["#ff9a3c","blocking"]],
+  lg_boxes:[["#5a8cff","hurtbox: where you get hit"],["#eb5a5a","hitbox: what hits"],["#6edc82","push box"]],
+  pz_tag:"PAUSED · TRAINING", pa_tag:"PAUSED · ARCADE", cont:"CONTINUE", change:"Change characters or stage...", ctrls:"Controls...", optsm:"Options...",
+  to_arcade:"Back to arcade", to_train:"Training...", quit:"Quit game", restarts:"↻ restarts",
+  h_cont:"Back to the fight. START or ○ also work.", h_change:"Opens the training screen. Starting restarts the game.",
+  h_to_arcade:"Ends training and restarts the game in arcade mode.", h_quit:"Asks for confirmation.",
+  c_title:"Controls", c_sub:"Each player has their own profile and pad", edit:"✕ edits the profile and buttons",
+  h_c:"◄ ► changes this player's profile. ✕ opens the editor: sticks, dead zone, buttons and hotkeys.", padok:"connected", padno:"not connected",
+  o_title:"Options", o_sub:"Items marked ↻ restart the game if you are playing", lang:"Language", lang_auto:"Automatic ({l})",
+  frame:"Side frame", frames:["Off","Default","Custom (marco.png)"], image:"Game picture", images:["4:3 (original)","Stretched"],
+  res2:"2x resolution", autos:"Skip the opening screens", adv:"Advanced options...", cred:"Credits", reset:"Restore factory settings", yes:"Yes", no:"No",
+  h_lang:"The menu language. Automatic follows the console.", h_frame:"Art on the side bars. Custom uses marco.png in the game folder.",
+  h_image:"4:3 as on the cabinet, or stretched to fill the screen.", h_res2:"Smoother edges at 720p and 1080p. Asks more of the console.",
+  h_autos:"Presses START by itself up to the Ratio Match. The first time it captures the covers (the game freezes a few seconds).",
+  h_reset:"Back to factory profiles, pads and options. Your saved profiles stay. Asks for confirmation.",
+  d_title:"These changes restart the game", d_text:"To apply them the game closes and starts again. The current fight is lost.",
+  apply:"Apply and restart", undo:"Undo the changes", stay:"Stay in the menu",
+  k_title:"Profile name", k_sub:"To save it and use it again",
+  space:"space", f_ok:"select", f_back:"back", f_change:"change", f_play:"play", f_cont:"continue", f_cancel:"cancel", f_write:"type", f_del:"delete", f_save:"save" },
+ pt: { title:"Capcom vs. SNK 2", sub:"Millionaire Fighting 2001 · Naomi (arcade) · versão japonesa", rom:"ROM verificada", pad:"controle",
+  arcade:"Arcade", play:"JOGAR", play_d:"Arcade contra a máquina", train:"TREINO", train_d:"Luta 1v1 com medidor de frames, caixas de golpe e truques",
+  ctrl:"CONTROLES", ctrl_d:"1P: {p1} · 2P: {p2}", opts:"OPÇÕES", opts_d:"Tela, idioma, avançadas, créditos", exit:"Sair do jogo",
+  cover:"Aqui vai uma captura do seu jogo (feita sozinha na primeira vez)",
+  tr_title:"Treino", tr_sub:"Escolha a luta e aperte COMEÇAR", p1:"Jogador 1", p2:"Jogador 2", ch:"Personagem", groove:"Groove", ratio:"Ratio",
+  stage:"Cenário", rival:"Rival", start:"COMEÇAR", view:"Ajustes da tela...",
+  dummy:["Jogado pelo controle 2","Parado","Defesa em pé","Defesa agachado"],
+  stages:["Japão: festival de lanternas","China: salão vermelho","Deserto: dunas","Países Baixos: moinhos","Inglaterra: rua do ônibus","Geleira","EUA: cidade ao entardecer","Osaka: ringue","Telhado na chuva","Cidade em chamas","Treino: grade"],
+  h_ch:"✕ abre a grade de retratos. ◄ ► troca um por um.", h_gr:"O estilo de barra e de defesa. C, A e P são da Capcom; S, N e K, da SNK.",
+  h_ratio:"Mais ratio = mais vida e mais dano por golpe. 1 é o mais fraco e 4 o mais resistente.", h_stage:"◄ ► troca o cenário. ✕ abre a lista com miniaturas.",
+  h_rival:"O que o jogador 2 faz. Com 'Jogado pelo controle 2' outra pessoa controla.", h_start:"O jogo avança sozinho até a luta escolhida. Leva alguns segundos.",
+  h_view:"O que aparece sobre a luta: estado, medidor, caixas e dados. Também os truques.",
+  pk_title:"Escolha o personagem", pk_sub:"Jogador {n}", pk_note:"Retratos tirados do seu próprio jogo",
+  v_title:"Ajustes da tela", v_sub:"Valem na hora, também durante a luta", read:"Estado e vantagem (texto no alto)", meter:"Medidor de frames", boxes:"Caixas de golpe", stats:"Tabela de dados",
+  life:"Vida infinita", superb:"Barra de super cheia", clock:"Relógio parado", back:"Voltar",
+  h_read:"No alto da tela: o que cada jogador faz, os frames de início, ativos e recuperação, e a vantagem depois de cada golpe.",
+  h_meter:"Uma faixa de caixinhas, uma cor por frame:", h_boxes:"As áreas de cada personagem:", h_stats:"Vida, atordoamento, defesa e combo de cada jogador.",
+  h_cheat:"Truques: só no treino.", cheats:"Truques...", h_cheats:"Vida infinita, barra de super cheia e relógio parado.", life_s:"vida", super_s:"super", clock_s:"relógio",
+  lg_meter:[["#6edc82","início"],["#eb5a5a","ativo"],["#5a8cff","recuperação"],["#ffd65a","atingido"],["#ff9a3c","defendendo"]],
+  lg_boxes:[["#5a8cff","corpo: onde você apanha"],["#eb5a5a","golpe: o que acerta"],["#6edc82","empurrão"]],
+  pz_tag:"PAUSA · TREINO", pa_tag:"PAUSA · ARCADE", cont:"CONTINUAR", change:"Trocar personagens ou cenário...", ctrls:"Controles...", optsm:"Opções...",
+  to_arcade:"Voltar ao arcade", to_train:"Treino...", quit:"Sair do jogo", restarts:"↻ reinicia",
+  h_cont:"Volta para a luta. START ou ○ também.", h_change:"Abre a tela de treino. Ao começar, o jogo reinicia.",
+  h_to_arcade:"Termina o treino e reinicia o jogo no arcade.", h_quit:"Pede confirmação.",
+  c_title:"Controles", c_sub:"Cada jogador tem seu perfil e seu controle", edit:"✕ edita o perfil e os botões",
+  h_c:"◄ ► troca o perfil deste jogador. ✕ abre o editor: analógicos, zona morta, botões e atalhos.", padok:"conectado", padno:"desconectado",
+  o_title:"Opções", o_sub:"O que tem ↻ reinicia o jogo se você estiver jogando", lang:"Idioma", lang_auto:"Automático ({l})",
+  frame:"Moldura lateral", frames:["Desligada","Padrão","Personalizada (marco.png)"], image:"Imagem do jogo", images:["4:3 (original)","Esticada"],
+  res2:"Resolução 2x", autos:"Pular sozinho as telas iniciais", adv:"Opções avançadas...", cred:"Créditos", reset:"Restaurar padrões de fábrica", yes:"Sim", no:"Não",
+  h_lang:"O idioma do menu. Automático usa o do console.", h_frame:"Arte nas barras laterais. Personalizada usa marco.png da pasta do jogo.",
+  h_image:"4:3 como no fliperama, ou esticada para preencher a tela.", h_res2:"Bordas mais suaves em 720p e 1080p. Exige mais do console.",
+  h_autos:"Aperta START sozinho até o Ratio Match. Na primeira vez captura as capas (o jogo congela alguns segundos).",
+  h_reset:"Volta aos perfis, controles e opções de fábrica. Seus perfis salvos ficam. Pede confirmação.",
+  d_title:"Essas mudanças reiniciam o jogo", d_text:"Para aplicá-las, o jogo fecha e começa de novo. A luta atual é perdida.",
+  apply:"Aplicar e reiniciar", undo:"Desfazer as mudanças", stay:"Continuar no menu",
+  k_title:"Nome do perfil", k_sub:"Para salvar e usar outras vezes",
+  space:"espaço", f_ok:"escolher", f_back:"voltar", f_change:"trocar", f_play:"jogar", f_cont:"continuar", f_cancel:"cancelar", f_write:"escrever", f_del:"apagar", f_save:"salvar" }
+};
+const LANG_NAME = { es: "Español", en: "English", pt: "Português" };
+
+// ---------------- estado (los valores de fábrica de hoy, más los de la sesión del ejemplo) ----------------
+const cfg = { p1: { ch: 16, gr: 5, ratio: 0 }, p2: { ch: 12, gr: 0, ratio: 1 }, stage: 1, dummy: 2,
+  read: 1, meter: 1, boxes: 0, stats: 1, life: 1, superb: 1, clock: 1, lang: 0, frame: 1, image: 0, res2: 0, autos: 0,
+  prof: ["Arcade", "Pad de pelea 6 botones"], padc: [1, 0], name: "Mi perfil" };
+let L = "es", OUT = "720p", screen = "home", sel = {}, pickFor = 1, pickSel = 0, keySel = 0;
+const W169 = () => !(OUT === "480p43" || OUT === "480i");
+const t = (k) => T[L][k] ?? k;
+const f = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => o[k]);
+const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const B = { x: '<span class="btn x">✕</span>', o: '<span class="btn o">○</span>', t: '<span class="btn t">△</span>', q: '<span class="btn q">□</span>', s: '<span class="btn wide">START</span>', lr: '<span class="btn">◄►</span>' };
+const foot = (...p) => `<div class="foot">${p.map(([b, k]) => `<span>${B[b]}${esc(t(k))}</span>`).join("")}</div>`;
+const head = (title, sub, extra = "") => `<div class="head"><h1>${esc(title)}</h1><div class="sub">${esc(sub)}</div>${extra}</div>`;
+const val = (v) => `<span class="val"><span class="arr">◄</span>${v}<span class="arr">►</span></span>`;
+const onoff = (v) => val(esc(v ? t("yes") : t("no")));
+function portraitStyle(i) { const h = (i * 47) % 360; return `background: linear-gradient(170deg, hsl(${h},45%,42%), hsl(${(h + 40) % 360},50%,16%));`; }
+const initials = (n) => n.split(/[ .-]+/).filter(Boolean).map(w => w[0]).join("").slice(0, 2);
+const grooveChip = (g) => `<span class="gr" style="background:${GROOVES[g][1]}">${GROOVES[g][0]}</span>`;
+
+// ---------------- pantallas: lista de elementos (el modelo declarativo del plan) ----------------
+// cada elemento: id, help, y opcionalmente lr (◄ ►) y ok (✕)
+const cyc = (o, k, n) => (d) => { o[k] = (o[k] + d + n) % n; };
+const cycPick = (p) => (d) => { let i = PICK.indexOf(cfg[p].ch); cfg[p].ch = PICK[(i + d + PICK.length) % PICK.length]; };
+const SCREENS = {
+ home: { label: "Inicio (arranque)", items: () => [
+   { id: "play", ok: () => flash("→ " + t("play")) }, { id: "train", ok: () => go("training") }, { id: "ctrl", ok: () => go("controls") },
+   { id: "opts", ok: () => go("options") }, { id: "exit", ok: () => flash(t("h_quit")) }], start: 0 },
+ training: { label: "Entrenamiento", back: "home", items: () => [
+   { id: "p1ch", help: "h_ch", lr: cycPick("p1"), ok: () => { pickFor = 1; pickSel = PICK.indexOf(cfg.p1.ch); go("picker"); } },
+   { id: "p1gr", help: "h_gr", lr: cyc(cfg.p1, "gr", 6) }, { id: "p1ra", help: "h_ratio", lr: cyc(cfg.p1, "ratio", 4) },
+   { id: "p2ch", help: "h_ch", lr: cycPick("p2"), ok: () => { pickFor = 2; pickSel = PICK.indexOf(cfg.p2.ch); go("picker"); } },
+   { id: "p2gr", help: "h_gr", lr: cyc(cfg.p2, "gr", 6) }, { id: "p2ra", help: "h_ratio", lr: cyc(cfg.p2, "ratio", 4) },
+   { id: "stage", help: "h_stage", lr: cyc(cfg, "stage", 11) }, { id: "rival", help: "h_rival", lr: cyc(cfg, "dummy", 4) },
+   { id: "start", help: "h_start", ok: () => flash("→ " + t("start")) }, { id: "view", help: "h_view", ok: () => go("view") }], start: 8 },
+ picker: { label: "Entrenamiento: cuadrícula de retratos", back: "training", items: () => [], custom: true },
+ view: { label: "Entrenamiento: ajustes de la vista", back: "training", items: () => [
+   { id: "read", help: "h_read", lr: tog("read"), ok: tog("read") }, { id: "meter", help: "h_meter", lg: "lg_meter", lr: tog("meter"), ok: tog("meter") },
+   { id: "boxes", help: "h_boxes", lg: "lg_boxes", lr: tog("boxes"), ok: tog("boxes") }, { id: "stats", help: "h_stats", lr: tog("stats"), ok: tog("stats") },
+   { id: "life", help: "h_cheat", lr: tog("life"), ok: tog("life") }, { id: "superb", help: "h_cheat", lr: tog("superb"), ok: tog("superb") },
+   { id: "clock", help: "h_cheat", lr: tog("clock"), ok: tog("clock") }, { id: "back", ok: () => go("training") }], start: 0 },
+ pause_tr: { label: "Menú del juego: entrenamiento", back: null, items: () => [
+   { id: "cont", help: "h_cont", ok: () => flash("→ " + t("cont")) }, { id: "boxes", help: "h_boxes", lg: "lg_boxes", lr: tog("boxes"), ok: tog("boxes") },
+   { id: "meter", help: "h_meter", lg: "lg_meter", lr: tog("meter"), ok: tog("meter") }, { id: "read", help: "h_read", lr: tog("read"), ok: tog("read") },
+   { id: "rival", help: "h_rival", lr: cyc(cfg, "dummy", 4) }, { id: "cheats", help: "h_cheats", ok: () => go("view") },
+   { id: "change", help: "h_change", ok: () => go("training"), re: 1 }, { id: "ctrls", help: "h_c", ok: () => go("controls") },
+   { id: "optsm", help: "o_sub", ok: () => go("options") }, { id: "to_arcade", help: "h_to_arcade", ok: () => go("restart"), re: 1 },
+   { id: "quit", help: "h_quit", ok: () => flash(t("h_quit")) }], start: 0 },
+ pause_ar: { label: "Menú del juego: arcade", back: null, items: () => [
+   { id: "cont", help: "h_cont", ok: () => flash("→ " + t("cont")) }, { id: "ctrls", help: "h_c", ok: () => go("controls") },
+   { id: "optsm", help: "o_sub", ok: () => go("options") }, { id: "to_train", help: "h_change", ok: () => go("training"), re: 1 },
+   { id: "quit", help: "h_quit", ok: () => flash(t("h_quit")) }], start: 0 },
+ controls: { label: "Controles", back: "home", items: () => [
+   { id: "c1", help: "h_c", lr: (d) => { cfg.prof[0] = cfg.prof[0] === "Arcade" ? "Pad de pelea 6 botones" : "Arcade"; }, ok: () => flash(t("edit")) },
+   { id: "c2", help: "h_c", lr: (d) => { cfg.prof[1] = cfg.prof[1] === "Arcade" ? "Pad de pelea 6 botones" : "Arcade"; }, ok: () => flash(t("edit")) },
+   { id: "back", ok: () => go("home") }], start: 0 },
+ options: { label: "Opciones", back: "home", items: () => [
+   { id: "lang", help: "h_lang", lr: (d) => { cfg.lang = (cfg.lang + d + 4) % 4; if (cfg.lang) setLang(["", "es", "en", "pt"][cfg.lang]); } },
+   { id: "frame", help: "h_frame", lr: cyc(cfg, "frame", 3), re: 1 }, { id: "image", help: "h_image", lr: cyc(cfg, "image", 2), re: 1 },
+   { id: "res2", help: "h_res2", lr: tog("res2"), ok: tog("res2"), re: 1 }, { id: "autos", help: "h_autos", lr: tog("autos"), ok: tog("autos") },
+   { id: "adv", help: "o_sub", ok: () => flash(t("adv")) }, { id: "cred", ok: () => flash(t("cred")) },
+   { id: "reset", help: "h_reset", ok: () => flash(t("h_reset")) }, { id: "back", ok: () => go("home") }], start: 0 },
+ restart: { label: "Diálogo: cambios que reinician", back: "pause_tr", items: () => [
+   { id: "apply", ok: () => flash("→ " + t("apply")) }, { id: "undo", ok: () => go("pause_tr") }, { id: "stay", ok: () => go("pause_tr") }], start: 0 },
+ keyboard: { label: "Teclado (cancelable)", back: "controls", items: () => [], custom: true },
+};
+function tog(k) { return () => { cfg[k] ^= 1; }; }
+function go(s) { screen = s; if (sel[s] === undefined) sel[s] = SCREENS[s].start || 0; render(); }
+let flashMsg = "";
+function flash(m) { flashMsg = m; render(); setTimeout(() => { flashMsg = ""; render(); }, 1200); }
+
+// ---------------- dibujo de cada pantalla ----------------
+function helpPanel(it) {
+  if (!it || !it.help) return `<div class="help"></div>`;
+  const lg = it.lg ? `<div class="legend more">${T[L][it.lg].map(([c, n]) => `<span class="sw" style="background:${c}"></span><span>${esc(n)}</span>`).join("")}</div>` : "";
+  const titleOf = { p1ch: "ch", p2ch: "ch", p1gr: "groove", p2gr: "groove", p1ra: "ratio", p2ra: "ratio", c1: "ctrl", c2: "ctrl", to_train: "to_train" };
+  return `<div class="help"><b class="more">${esc(t(titleOf[it.id] || it.id))}</b>${esc(t(it.help))}${lg}</div>`;
+}
+function rowHTML(it, on, label, value, extraClass = "") {
+  return `<div class="row ${extraClass} ${on ? "on" : ""}">${esc(label)}${it.re ? `<span class="re">↻</span>` : ""}${value ? value : ""}</div>`;
+}
+function draw() {
+  const items = SCREENS[screen].items(); const s = sel[screen] ?? 0; const it = items[s];
+  const W = W169() ? "w169" : "w43";
+  let h = "";
+  if (screen === "home") {
+    const tl = (id, cls, ic, d) => `<div class="tile ${cls} ${items[s].id === id ? "on" : ""}"><h2>${esc(t(id))}</h2>${d ? `<p>${esc(d)}</p>` : ""}${ic ? `<span class="ic">${ic}</span>` : ""}${cls === "play" ? `<div class="coverph">${esc(t("cover"))}</div>` : ""}</div>`;
+    h = `<div class="bg cover"></div>` + head(t("title"), t("sub")) +
+      `<div class="home"><div class="tiles">${tl("play", "play", "▶", t("play_d"))}${tl("train", "", "⏱", t("train_d"))}${tl("ctrl", "", "🎮", f(t("ctrl_d"), { p1: cfg.prof[0], p2: cfg.prof[1] }))}${tl("opts", "", "⚙", t("opts_d"))}${tl("exit", "exit", "", "")}</div></div>` +
+      `<div class="status"><span class="chip ok">● ${esc(t("rom"))}</span><span class="chip ok">1P ●</span><span class="chip ${cfg.padc[1] ? "ok" : "bad"}">2P ●</span></div>` +
+      `<div class="home-foot">${foot(["x", "f_ok"], ["s", "f_play"])}</div>`;
+  } else if (screen === "training") {
+    const card = (p, n) => { const c = cfg[p]; const b = n === 1 ? 0 : 3;
+      return `<div class="card"><div class="portrait" style="${portraitStyle(c.ch)}"><span class="who">${n}P</span>${esc(initials(CH[c.ch]))}</div><div class="rows">` +
+        rowHTML(items[b], s === b, t("ch"), val(esc(CH[c.ch]))) + rowHTML(items[b + 1], s === b + 1, t("groove"), val(grooveChip(c.gr))) +
+        rowHTML(items[b + 2], s === b + 2, t("ratio"), val(String(c.ratio + 1))) + `</div></div>`; };
+    h = `<div class="bg"></div>` + head(t("tr_title"), t("tr_sub")) + `<div class="main tr">${card("p1", 1)}${card("p2", 2)}` +
+      rowHTML(items[6], s === 6, t("stage"), val(esc(T[L].stages[cfg.stage]) + `<span class="thumb"></span>`)) +
+      rowHTML(items[7], s === 7, t("rival"), val(esc(T[L].dummy[cfg.dummy]))) + `<div class="sep"></div>` +
+      rowHTML(items[8], s === 8, "▶ " + t("start"), "", "big") + rowHTML(items[9], s === 9, t("view"), "") + `</div>` + helpPanel(it) +
+      foot(["x", "f_ok"], ["lr", "f_change"], ["o", "f_back"], ["s", "f_play"]);
+  } else if (screen === "picker") {
+    const taken = { [cfg.p1.ch]: "1P", [cfg.p2.ch]: "2P" };
+    h = `<div class="bg"></div>` + head(t("pk_title"), f(t("pk_sub"), { n: pickFor })) + `<div class="grid">` +
+      PICK.map((ci, k) => `<div class="cell ${k === pickSel ? "on" : ""} ${taken[ci] ? "taken" : ""}" data-p="${taken[ci] || ""}" style="${portraitStyle(ci)}">${esc(CH[ci])}</div>`).join("") +
+      `</div><div class="pick"><span>${esc(CH[PICK[pickSel]])}</span><span class="note">${esc(t("pk_note"))}</span></div>` + foot(["x", "f_ok"], ["o", "f_cancel"]);
+  } else if (screen === "view" || screen === "pause_tr" || screen === "pause_ar" || screen === "controls" || screen === "options") {
+    const game = screen.startsWith("pause");
+    const title = { view: "v_title", pause_tr: "tr_title", pause_ar: "arcade", controls: "c_title", options: "o_title" }[screen];
+    const sub = { view: "v_sub", pause_tr: "pz_tag", pause_ar: "pa_tag", controls: "c_sub", options: "o_sub" }[screen];
+    let rows = items.map((x, i) => {
+      const on = i === s; const lab = { c1: "1P", c2: "2P", lang: "lang" }[x.id];
+      let v = "";
+      if (["read", "meter", "boxes", "stats", "life", "superb", "clock", "res2", "autos"].includes(x.id)) v = onoff(cfg[x.id]);
+      if (x.id === "rival") v = val(esc(T[L].dummy[cfg.dummy]));
+      if (x.id === "cheats") v = `<span class="val">${esc([cfg.life && t("life_s"), cfg.superb && t("super_s"), cfg.clock && t("clock_s")].filter(Boolean).join(" · ") || t("no"))}</span>`;
+      if (x.id === "frame") v = val(esc(T[L].frames[cfg.frame]));
+      if (x.id === "image") v = val(esc(T[L].images[cfg.image]));
+      if (x.id === "lang") v = val(esc(cfg.lang ? LANG_NAME[["", "es", "en", "pt"][cfg.lang]] : f(t("lang_auto"), { l: LANG_NAME[L] })));
+      if (x.id === "c1" || x.id === "c2") { const p = x.id === "c1" ? 0 : 1; v = val(esc(cfg.prof[p]) + ` <span style="color:${cfg.padc[p] ? "var(--green)" : "var(--red)"}">●</span>`); }
+      const label = x.id === "c1" ? "1P" : x.id === "c2" ? "2P" : t(lab || x.id);
+      return rowHTML(x, on, label, v, x.id === "cont" ? "big" : "");
+    }).join("");
+    const box = game ? `<div class="pause">${rows}</div>` : `<div class="main">${rows}</div>`;
+    let side = helpPanel(it);
+    if (screen === "controls" && W169()) side = padDiagram(s === 1 ? 1 : 0);
+    h = (game ? `<div class="bg game" data-l="(${L === "en" ? "frozen game" : L === "pt" ? "jogo congelado" : "juego congelado"})"></div><div class="dim"></div>` : `<div class="bg"></div>`) +
+      (game ? `<div class="tag">${esc(t(sub))}</div>` + head(t(title), "") : head(t(title), t(sub))) + box + side +
+      (game ? foot(["x", "f_ok"], ["lr", "f_change"], ["o", "f_cont"], ["s", "f_cont"]) : foot(["x", "f_ok"], ["lr", "f_change"], ["o", "f_back"]));
+  } else if (screen === "restart") {
+    const rows = items.map((x, i) => rowHTML(x, i === s, t(x.id), "", i === 0 ? "big" : "")).join("");
+    h = `<div class="bg game" data-l=""></div><div class="dim"></div><div class="modal"><h2>↻ ${esc(t("d_title"))}</h2><p>${esc(t("d_text"))}</p>` +
+      `<ul><li>${esc(t("frame"))}: ${esc(T[L].frames[2])}</li><li>${esc(t("res2"))}: ${esc(t("yes"))}</li></ul>${rows}</div>` + foot(["x", "f_ok"], ["o", "f_back"]);
+  } else if (screen === "keyboard") {
+    const rowsK = ["ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "abcdefghijklm", "nopqrstuvwxyz", "0123456789-_.", " "];
+    let k = 0, keys = "";
+    rowsK.forEach(r => [...r].forEach(ch => { keys += `<div class="key ${ch === " " ? "space" : ""} ${k === keySel ? "on" : ""}">${ch === " " ? esc(t("space")) : esc(ch)}</div>`; k++; }));
+    h = `<div class="bg"></div>` + head(t("k_title"), t("k_sub")) + `<div class="main" style="right:64px"><div class="field">${esc(cfg.name)}<span style="color:var(--gold)">_</span></div><div class="keys">${keys}</div></div>` +
+      foot(["x", "f_write"], ["q", "f_del"], ["o", "f_cancel"], ["s", "f_save"]);
+  }
+  if (flashMsg) h += `<div class="modal" style="width:auto;text-align:center"><h2 style="margin:0">${esc(flashMsg)}</h2></div>`;
+  return `<div class="${W} ${OUT.startsWith("480") ? "lo" : ""}" style="position:absolute;inset:0">${h}</div>`;
+}
+function padDiagram(p) {
+  // dibujo simple de un mando (arte propio), con lo que hace cada botón en el perfil Arcade de fábrica
+  const lab = { sq: "B1", tr: "B2", r1: "B3", x: "B4", ci: "B5", r2: "B6", st: "START", se: L === "en" ? "Coin" : L === "pt" ? "Ficha" : "Moneda" };
+  return `<div class="pad"><svg class="padsvg" viewBox="0 0 340 260" width="340" height="260">
+   <path d="M60 70 Q170 40 280 70 Q330 90 320 170 Q312 230 270 220 Q240 212 220 175 L120 175 Q100 212 70 220 Q28 230 20 170 Q10 90 60 70Z" fill="#1d2140" stroke="#5a6090" stroke-width="3"/>
+   <rect x="58" y="30" width="56" height="20" rx="6" fill="#2b3060" stroke="#5a6090" stroke-width="3"/><rect x="226" y="30" width="56" height="20" rx="6" fill="#2b3060" stroke="#ffd65a" stroke-width="3"/>
+   <rect x="226" y="6" width="56" height="18" rx="6" fill="#2b3060" stroke="#ffd65a" stroke-width="3"/>
+   <text x="254" y="45" fill="#ffd65a" font-size="15" text-anchor="middle">R1 ${lab.r1}</text><text x="254" y="20" fill="#ffd65a" font-size="14" text-anchor="middle">R2 ${lab.r2}</text>
+   <g fill="#2b3060" stroke="#5a6090" stroke-width="3"><rect x="62" y="98" width="20" height="56"/><rect x="44" y="116" width="56" height="20"/></g>
+   <g font-size="17" text-anchor="middle"><circle cx="270" cy="100" r="17" fill="#0c0f1e" stroke="#5fe0a8" stroke-width="3"/><text x="270" y="106" fill="#5fe0a8">${lab.tr}</text>
+   <circle cx="240" cy="128" r="17" fill="#0c0f1e" stroke="#ff8fd0" stroke-width="3"/><text x="240" y="134" fill="#ff8fd0">${lab.sq}</text>
+   <circle cx="300" cy="128" r="17" fill="#0c0f1e" stroke="#ff6b6b" stroke-width="3"/><text x="300" y="134" fill="#ff6b6b">${lab.ci}</text>
+   <circle cx="270" cy="156" r="17" fill="#0c0f1e" stroke="#7fa8ff" stroke-width="3"/><text x="270" y="162" fill="#7fa8ff">${lab.x}</text></g>
+   <g font-size="13" text-anchor="middle" fill="#c8cbe0"><rect x="132" y="104" width="30" height="14" rx="7" fill="#2b3060"/><text x="140" y="138">${lab.se}</text>
+   <rect x="180" y="104" width="30" height="14" rx="7" fill="#2b3060"/><text x="200" y="156">${lab.st}</text></g></svg>
+   <div class="t">${p ? "2P" : "1P"} · ${esc(cfg.prof[p])}</div><div class="t">${esc(t("edit"))}</div></div>`;
+}
+
+// ---------------- salida de video: lienzo lógico y escala ----------------
+const OUTS = { "1080p": [1920, 1080], "720p": [1280, 720], "480p169": [854, 480], "480p43": [640, 480], "480i": [640, 480] };
+function render() {
+  const stage = document.getElementById("stage"), tv = document.getElementById("tv");
+  const lw = W169() ? 1280 : 960; const [dw, dh] = OUTS[OUT];
+  stage.style.width = lw + "px"; stage.innerHTML = draw();
+  let sx = dw / lw, sy = dh / 720;
+  const fit = document.getElementById("chkFit").checked && !document.body.classList.contains("shot");
+  let k = 1; if (fit) { const avail = Math.min(window.innerWidth - 40, (window.innerHeight - 90) * dw / dh); k = Math.min(1, avail / dw); }
+  stage.style.transform = `scale(${sx * k}, ${sy * k})`;
+  tv.style.width = dw * k + "px"; tv.style.height = dh * k + "px";
+  const safe = document.getElementById("safe"); safe.style.inset = `${36 * sy * k}px ${64 * sx * k}px`;
+  tv.classList.toggle("interlaced", OUT === "480i");
+  markCut(stage);
+}
+// marca en rojo los textos que no caben (lo que hará el script de i18n)
+function markCut(root) { root.querySelectorAll(".row, .help, .tile p, .foot, .head .sub").forEach(e => { if (e.scrollWidth > e.clientWidth + 1) e.classList.add("cut"); }); }
+function setLang(l) { L = l; document.getElementById("selLang").value = l; document.documentElement.lang = l; render(); }
+
+// ---------------- entrada (teclado como mando) ----------------
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "SELECT") return;
+  const k = e.key; let used = true;
+  if (screen === "picker") {
+    const cols = W169() ? 12 : 8, n = PICK.length;
+    if (k === "ArrowRight") pickSel = (pickSel + 1) % n; else if (k === "ArrowLeft") pickSel = (pickSel - 1 + n) % n;
+    else if (k === "ArrowDown") pickSel = Math.min(n - 1, pickSel + cols); else if (k === "ArrowUp") pickSel = Math.max(0, pickSel - cols);
+    else if (k === "Enter") { cfg["p" + pickFor].ch = PICK[pickSel]; go("training"); return; }
+    else if (k === "Escape" || k === "Backspace") { go("training"); return; } else used = false;
+  } else if (screen === "keyboard") {
+    const n = 66;
+    if (k === "ArrowRight") keySel = (keySel + 1) % n; else if (k === "ArrowLeft") keySel = (keySel - 1 + n) % n;
+    else if (k === "ArrowDown") keySel = keySel >= 52 ? (keySel === 65 ? keySel % 13 : 65) : keySel + 13; else if (k === "ArrowUp") keySel = keySel === 65 ? 52 : keySel < 13 ? 65 : keySel - 13;
+    else if (k === "Enter") { const all = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_. "; if (cfg.name.length < 16) cfg.name += all[keySel]; }
+    else if (k === "q") cfg.name = cfg.name.slice(0, -1);
+    else if (k === "Escape" || k === "Backspace") { go("controls"); return; } else if (k === "s") { flash("→ " + t("f_save")); return; } else used = false;
+  } else {
+    const items = SCREENS[screen].items(), n = items.length; let s = sel[screen] ?? 0; const it = items[s];
+    if (screen === "home" && (k === "ArrowRight" || k === "ArrowLeft")) sel[screen] = (s + (k === "ArrowRight" ? 1 : -1) + n) % n;
+    else if (k === "ArrowDown") sel[screen] = (s + 1) % n; else if (k === "ArrowUp") sel[screen] = (s - 1 + n) % n;
+    else if ((k === "ArrowRight" || k === "ArrowLeft") && it.lr) it.lr(k === "ArrowRight" ? 1 : -1);
+    else if (k === "Enter" && it.ok) { it.ok(); return; }
+    else if (k === "Escape" || k === "Backspace") { const b = SCREENS[screen].back; if (b) { go(b); return; } if (screen.startsWith("pause")) { flash("→ " + t("cont")); return; } }
+    else if (k === "s") { flash("→ " + (screen.startsWith("pause") ? t("cont") : t("play"))); return; } else used = false;
+  }
+  if (used) { e.preventDefault(); render(); }
+});
+
+// ---------------- barra y parámetros ----------------
+const selScreen = document.getElementById("selScreen");
+Object.entries(SCREENS).forEach(([k, v]) => { const o = document.createElement("option"); o.value = k; o.textContent = v.label; selScreen.appendChild(o); });
+selScreen.onchange = () => { go(selScreen.value); selScreen.blur(); };
+document.getElementById("selLang").onchange = (e) => { setLang(e.target.value); e.target.blur(); };
+document.getElementById("selOut").onchange = (e) => { OUT = e.target.value; render(); e.target.blur(); };
+document.getElementById("chkSafe").onchange = (e) => document.getElementById("tv").classList.toggle("showsafe", e.target.checked);
+document.getElementById("chkFit").onchange = render;
+window.onresize = render;
+const q = new URLSearchParams(location.search);
+if (q.get("shot")) document.body.classList.add("shot");
+if (q.get("lang")) L = q.get("lang");
+if (q.get("out")) OUT = q.get("out");
+if (q.get("safe")) document.getElementById("tv").classList.add("showsafe");
+document.getElementById("selLang").value = L; document.getElementById("selOut").value = OUT;
+const sc = q.get("screen") || "home"; selScreen.value = sc;
+if (q.get("sel")) sel[sc] = +q.get("sel");
+document.fonts.ready.then(() => go(sc));
+go(sc);
+</script>
+</body>
+</html>

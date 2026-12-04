@@ -5,8 +5,21 @@
 #include <stdlib.h>
 #include "menu.h"
 #include "ui.h"
+void app_say(const char* s) { (void)s; }
 static int frame;
 static const char* outdir;
+/* MENU_SEQ=all: every screen of the menu (the regression check of docs/PLAN-MENU-I18N.md, phase 1) */
+static const char* seq_all =
+    "...!"                                   /* 01 main */
+    "d!x!"                                   /* 02 ENTRENAMIENTO selected, 03 the training list */
+    "dddd!rr!ddddd!"                         /* 04 tables row, 05 the dummy changed, 06 cheats */
+    "uuuuuuuuu.x!t!rr!dd!rrr!d!o"            /* 07 the 1v1 session, 08 column 2, 09 character, 10 ratio, 11 stage, 12 START row */
+    "oo..d!"                                 /* back to main; 13 1P */
+    "x!dddd!r!dddd!"                         /* 14 editor, 15 right stick row, 16 dead zone, 17 Botones */
+    "x!dddddddddddddd!x!......o.o"           /* 18 buttons, 19 scrolled, 20 capture dialog */
+    "dd!x!x!o!s!"                            /* 21 Guardar como, 22 keyboard, 23 a letter, 24 erased, 25 saved */
+    "oodd!x!ddddd!x!dd!o!u!x!o"              /* 26 Opciones row, 27 options, 28 avanzadas row, 29 advanced, 30 its 3rd row, 31 back, 32 creditos row, 33 credits */
+    ".......";
 /* script: a key every 4 frames: letters d u l r x(cross) o(circle) s(start) t(triangle) 1(L1) ; '.' waits ; '!' = shot (numbered) */
 static const char* seq = "...! d! x! j.. dddddddddd! x! x r x s! o o u u u u u u u u u u x! x . x . dd x d x x! o o o o s";
 static uint32_t cur_b; static int cur_until;
@@ -33,6 +46,7 @@ static int h_pad(int port, PAD_RAW* r) {
 static int shot_no;
 static void h_present(const uint32_t* px) {
     const char* c = seq_at(frame);
+    if (!px) px = ui_px;     /* nothing new: the canvas still holds the last picture */
     frame++;
     if (c && *c == '!' && frame % 4 == 3) {
         char n[200]; FILE* f; int k;
@@ -43,7 +57,7 @@ static void h_present(const uint32_t* px) {
     }
 }
 static int h_quit(void) { return frame > 4 * (int)strlen(seq) + 40; }
-static void init_seq(void) { if (getenv("MENU_SEQ")) seq = getenv("MENU_SEQ"); }
+static void init_seq(void) { const char* e = getenv("MENU_SEQ"); if (e) seq = strcmp(e, "all") ? e : seq_all; }
 int main(int argc, char** argv) {
     static CFG cfg; IN_PROFILE prof[2];
     uint8_t hdr[256];
